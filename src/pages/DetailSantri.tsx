@@ -1,11 +1,13 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, User, MapPin, Calendar, BookOpen, Clock, Activity, Download, Wallet, AlertTriangle, CheckCircle2, Receipt, FileDown, Loader2, Truck } from 'lucide-react';
+import { ArrowLeft, User, MapPin, Calendar, BookOpen, Clock, Activity, Download, Wallet, AlertTriangle, CheckCircle2, Receipt, FileDown, Loader2, Truck, FileText, FileSpreadsheet, ChevronDown } from 'lucide-react';
 import { exportTabunganSantri } from '@/lib/exportTabungan';
 import { hitungTagihan, fetchKategoriRutin, TAGIHAN_MULAI, type KategoriRutin } from '@/lib/tunggakan';
 import { formatBulan } from '@/lib/format';
 import { downloadSuratTunggakan } from '@/lib/suratTunggakan';
+import { pesanErrorVendor } from '@/lib/vendorSantri';
+import { downloadPdfLaporanSantri, downloadExcelLaporanSantri, type DataLaporanSantri } from '@/lib/laporanSantri';
 
 interface SantriDetail {
   id: string;
@@ -52,9 +54,12 @@ const DetailSantri = () => {
   const [tabungan, setTabungan] = useState<TabunganMutasi[]>([]);
   const [kategoriRutin, setKategoriRutin] = useState<KategoriRutin[]>([]);
   const [downloadingSurat, setDownloadingSurat] = useState(false);
+  const [menuExport, setMenuExport] = useState(false);
+  const [exportingLaporan, setExportingLaporan] = useState<'pdf' | 'excel' | null>(null);
   const [kategoriVendor, setKategoriVendor] = useState<{ id: string; nama: string; vendor_list: string[] }[]>([]);
   const [santriVendor, setSantriVendor] = useState<Record<string, string>>({});
   const [savingVendor, setSavingVendor] = useState<string | null>(null);
+  const [vendorError, setVendorError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -105,12 +110,13 @@ const DetailSantri = () => {
       setKategoriRutin(await fetchKategoriRutin());
 
       // 5. Vendor santri (untuk kategori yang punya daftar vendor)
-      const [{ data: katV }, { data: sv }] = await Promise.all([
+      const [{ data: katV }, { data: sv, error: svErr }] = await Promise.all([
         supabase.from('kategori_pembayaran').select('id, nama, vendor_list').eq('is_active', true).not('vendor_list', 'is', null).order('nama'),
         supabase.from('santri_vendor').select('kategori_id, vendor').eq('santri_id', id),
       ]);
       setKategoriVendor(((katV as any[]) || []).filter(k => Array.isArray(k.vendor_list) && k.vendor_list.length > 0));
       setSantriVendor(Object.fromEntries(((sv as any[]) || []).map(r => [r.kategori_id, r.vendor])));
+      setVendorError(svErr ? pesanErrorVendor(svErr) : null);
 
     } catch (error) {
       console.error('Error fetching detail santri:', error);
@@ -173,6 +179,37 @@ const DetailSantri = () => {
 
   const saldoTerakhir = tabungan.length > 0 ? tabungan[0].saldo_berjalan : 0;
 
+  const handleExportLaporan = async (format: 'pdf' | 'excel') => {
+    setMenuExport(false);
+    setExportingLaporan(format);
+    try {
+      const data: DataLaporanSantri = {
+        nama: santri.nama,
+        kelas: santri.kelas_pengajian?.nama,
+        kamar: santri.kamar,
+        status: santri.status,
+        tanggal_masuk: santri.tanggal_masuk,
+        ringkasan,
+        saldoTabungan: Number(saldoTerakhir) || 0,
+        pembayaran: transaksi.map(t => ({
+          tanggal_transaksi: t.tanggal_transaksi,
+          jenis: t.kategori_pembayaran?.nama || '-',
+          periode_bulan: t.periode_bulan,
+          periode_tahun: t.periode_tahun,
+          nominal: Number(t.nominal),
+          catatan: t.catatan,
+          petugas: t.user_roles?.nama_lengkap || null,
+        })),
+      };
+      if (format === 'pdf') await downloadPdfLaporanSantri(data);
+      else downloadExcelLaporanSantri(data);
+    } catch (e: any) {
+      alert('Gagal export laporan: ' + (e?.message || 'terjadi kesalahan'));
+    } finally {
+      setExportingLaporan(null);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50">
       {/* Header Bar */}
@@ -196,10 +233,37 @@ const DetailSantri = () => {
               </div>
             </div>
           </div>
-          <button className="hidden sm:flex items-center px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
-            <Download className="h-4 w-4 mr-2" />
-            Export Laporan
-          </button>
+          <div className="relative shrink-0">
+            <button
+              onClick={() => setMenuExport(v => !v)}
+              disabled={exportingLaporan !== null}
+              className="flex items-center px-3 sm:px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors disabled:opacity-60"
+            >
+              {exportingLaporan ? <Loader2 className="h-4 w-4 sm:mr-2 animate-spin" /> : <Download className="h-4 w-4 sm:mr-2" />}
+              <span className="hidden sm:inline">Export Laporan</span>
+              <ChevronDown className="h-4 w-4 ml-1" />
+            </button>
+            {menuExport && (
+              <>
+                <div className="fixed inset-0 z-20" onClick={() => setMenuExport(false)} />
+                <div className="absolute right-0 mt-2 w-60 bg-white border border-gray-200 rounded-xl shadow-lg z-30 overflow-hidden">
+                  <p className="px-4 pt-3 pb-2 text-xs text-gray-500">Detail pembayaran & tunggakan santri ini</p>
+                  <button
+                    onClick={() => handleExportLaporan('pdf')}
+                    className="w-full flex items-center px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50"
+                  >
+                    <FileText className="h-4 w-4 mr-2 text-red-600" /> Laporan PDF
+                  </button>
+                  <button
+                    onClick={() => handleExportLaporan('excel')}
+                    className="w-full flex items-center px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 border-t border-gray-100"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 mr-2 text-green-600" /> Laporan Excel
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -423,7 +487,9 @@ const DetailSantri = () => {
                 <Truck className="h-5 w-5 text-gray-400 mr-2" /> Vendor Pembayaran
               </h3>
               <p className="text-sm text-gray-500 mb-4">Vendor tetap santri ini per kategori. Dipakai untuk laporan per vendor.</p>
-              {kategoriVendor.length === 0 ? (
+              {vendorError ? (
+                <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">{vendorError}</p>
+              ) : kategoriVendor.length === 0 ? (
                 <p className="text-sm text-gray-500">Belum ada kategori pembayaran yang memakai vendor.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

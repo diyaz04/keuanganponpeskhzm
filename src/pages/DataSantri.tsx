@@ -1,7 +1,12 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Plus, Search, Filter, Eye, Edit2, UserMinus, Loader2, X } from 'lucide-react';
+import { ArrowLeft, Plus, Search, Filter, Eye, Edit2, UserMinus, Loader2, X, Truck, History, AlertTriangle } from 'lucide-react';
+import { useAuth } from '@/hooks/useAuth';
+import {
+  fetchKategoriVendor, fetchPetaVendor, simpanVendorSantri, isiVendorDariRiwayat, pesanErrorVendor,
+  type KategoriVendor, type PetaVendor,
+} from '@/lib/vendorSantri';
 
 interface Santri {
   id: string;
@@ -24,7 +29,17 @@ interface Kelas {
 
 const DataSantri = () => {
   const navigate = useNavigate();
+  const { role } = useAuth();
+  const isAdmin = role === 'admin';
   const [santri, setSantri] = useState<Santri[]>([]);
+
+  // Vendor tetap santri
+  const [kategoriVendor, setKategoriVendor] = useState<KategoriVendor[]>([]);
+  const [petaVendor, setPetaVendor] = useState<PetaVendor>({});
+  const [vendorError, setVendorError] = useState<string | null>(null);
+  const [savingVendor, setSavingVendor] = useState<string | null>(null);
+  const [mengisiVendor, setMengisiVendor] = useState(false);
+  const [vendorFilter, setVendorFilter] = useState<string>('semua');
   const [kelas, setKelas] = useState<Kelas[]>([]);
   const [loading, setLoading] = useState(true);
   
@@ -53,7 +68,80 @@ const DataSantri = () => {
 
   useEffect(() => {
     fetchKelas();
+    muatVendor();
   }, []);
+
+  const muatVendor = async () => {
+    try {
+      const kat = await fetchKategoriVendor();
+      setKategoriVendor(kat);
+      if (kat.length === 0) return;
+      setPetaVendor(await fetchPetaVendor());
+      setVendorError(null);
+    } catch (err) {
+      console.error('Error fetching vendor santri:', err);
+      setVendorError(pesanErrorVendor(err));
+    }
+  };
+
+  const handleUbahVendor = async (santriId: string, kategoriId: string, vendor: string) => {
+    const key = `${santriId}|${kategoriId}`;
+    setSavingVendor(key);
+    try {
+      await simpanVendorSantri(santriId, kategoriId, vendor);
+      setPetaVendor(prev => {
+        const next = { ...prev, [santriId]: { ...(prev[santriId] || {}) } };
+        if (vendor) next[santriId][kategoriId] = vendor;
+        else delete next[santriId][kategoriId];
+        return next;
+      });
+    } catch (err) {
+      alert('Gagal menyimpan vendor: ' + pesanErrorVendor(err));
+    } finally {
+      setSavingVendor(null);
+    }
+  };
+
+  const handleIsiDariRiwayat = async () => {
+    if (!window.confirm('Isi vendor santri yang MASIH KOSONG berdasarkan pembayaran terakhirnya?\n\nVendor yang sudah diatur tidak akan diubah. Santri yang belum pernah bayar tetap kosong.')) return;
+    setMengisiVendor(true);
+    try {
+      const jumlah = await isiVendorDariRiwayat(kategoriVendor.map(k => k.id));
+      await muatVendor();
+      alert(jumlah > 0 ? `Berhasil mengisi vendor untuk ${jumlah} data santri.` : 'Tidak ada vendor kosong yang bisa diisi dari riwayat pembayaran.');
+    } catch (err) {
+      alert('Gagal mengisi vendor: ' + pesanErrorVendor(err));
+    } finally {
+      setMengisiVendor(false);
+    }
+  };
+
+  const vendorUtama = kategoriVendor[0];
+
+  const renderVendor = (s: Santri, k: KategoriVendor) => {
+    const nilai = petaVendor[s.id]?.[k.id] || '';
+    const key = `${s.id}|${k.id}`;
+    if (!isAdmin || vendorError) {
+      return <span className={nilai ? 'text-gray-700' : 'text-gray-400 italic'}>{nilai || 'Belum diatur'}</span>;
+    }
+    return (
+      <div className="flex items-center gap-1.5">
+        <select
+          value={nilai}
+          disabled={savingVendor !== null}
+          onChange={e => handleUbahVendor(s.id, k.id, e.target.value)}
+          className={`w-full max-w-[13rem] px-2 py-1.5 text-sm border rounded-lg outline-none focus:ring-2 focus:ring-khzm-green disabled:opacity-60 ${
+            nilai ? 'bg-white border-gray-300 text-gray-800' : 'bg-amber-50 border-amber-300 text-amber-800'
+          }`}
+        >
+          <option value="">— Belum diatur —</option>
+          {k.vendor_list.map(v => <option key={v} value={v}>{v}</option>)}
+          {nilai && !k.vendor_list.includes(nilai) && <option value={nilai}>{nilai} (tidak terdaftar)</option>}
+        </select>
+        {savingVendor === key && <Loader2 className="h-4 w-4 text-khzm-green animate-spin shrink-0" />}
+      </div>
+    );
+  };
 
   useEffect(() => {
     fetchSantri();
@@ -195,17 +283,33 @@ const DataSantri = () => {
   };
 
   // Filter local for search bar
-  const filteredSantri = santri.filter(s => 
-    s.nama.toLowerCase().includes(search.toLowerCase()) || 
-    (s.kamar && s.kamar.toLowerCase().includes(search.toLowerCase()))
-  );
+  const filteredSantri = santri.filter(s => {
+    const cocokCari =
+      s.nama.toLowerCase().includes(search.toLowerCase()) ||
+      (s.kamar && s.kamar.toLowerCase().includes(search.toLowerCase()));
+    if (!cocokCari) return false;
+    if (vendorFilter === 'semua' || !vendorUtama) return true;
+    const v = petaVendor[s.id]?.[vendorUtama.id] || '';
+    return vendorFilter === '__kosong__' ? !v : v === vendorFilter;
+  });
 
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-8">
       <div className="max-w-7xl mx-auto">
         <div className="flex flex-col sm:flex-row sm:items-center justify-end mb-6 gap-4">
-          <div className="flex gap-2">
-            <button 
+          <div className="flex flex-wrap gap-2">
+            {isAdmin && kategoriVendor.length > 0 && !vendorError && (
+              <button
+                onClick={handleIsiDariRiwayat}
+                disabled={mengisiVendor}
+                className="flex items-center justify-center bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors shadow-sm disabled:opacity-60"
+                title="Isi vendor yang masih kosong dari pembayaran terakhir santri"
+              >
+                {mengisiVendor ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <History className="h-4 w-4 mr-2" />}
+                Isi Vendor dari Riwayat Bayar
+              </button>
+            )}
+            <button
               onClick={() => navigate('/santri/import')}
               className="flex items-center justify-center bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors shadow-sm"
             >
@@ -224,6 +328,12 @@ const DataSantri = () => {
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-6">
           <div className="p-6 border-b border-gray-100">
             <h1 className="text-2xl font-bold text-gray-900">Manajemen Data Santri</h1>
+            {vendorError && (
+              <div className="mt-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+                <p>{vendorError}</p>
+              </div>
+            )}
             
             {/* Toolbar: Search & Filter */}
             <div className="mt-6 flex flex-col md:flex-row gap-4">
@@ -240,9 +350,9 @@ const DataSantri = () => {
                 />
               </div>
               
-              <div className="flex gap-4">
+              <div className="flex flex-wrap gap-4">
                 <div className="relative">
-                  <select 
+                  <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value as any)}
                     className="block w-full pl-3 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-khzm-green focus:border-khzm-green appearance-none bg-white"
@@ -271,6 +381,25 @@ const DataSantri = () => {
                     <Filter className="h-4 w-4" />
                   </div>
                 </div>
+
+                {vendorUtama && !vendorError && (
+                  <div className="relative">
+                    <select
+                      value={vendorFilter}
+                      onChange={(e) => setVendorFilter(e.target.value)}
+                      className="block w-full pl-3 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-khzm-green focus:border-khzm-green appearance-none bg-white"
+                    >
+                      <option value="semua">Semua Vendor</option>
+                      <option value="__kosong__">Vendor belum diatur</option>
+                      {vendorUtama.vendor_list.map(v => (
+                        <option key={v} value={v}>Vendor: {v}</option>
+                      ))}
+                    </select>
+                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-500">
+                      <Truck className="h-4 w-4" />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -293,6 +422,9 @@ const DataSantri = () => {
                       <th className="p-4 font-semibold text-gray-700">Nama Santri</th>
                       <th className="p-4 font-semibold text-gray-700">Kelas</th>
                       <th className="p-4 font-semibold text-gray-700">Kamar</th>
+                      {kategoriVendor.map(k => (
+                        <th key={k.id} className="p-4 font-semibold text-gray-700">Vendor {k.nama}</th>
+                      ))}
                       <th className="p-4 font-semibold text-gray-700">Status</th>
                       <th className="p-4 font-semibold text-gray-700 text-right">Aksi</th>
                     </tr>
@@ -303,6 +435,11 @@ const DataSantri = () => {
                         <td className="p-4 font-medium text-gray-900">{s.nama}</td>
                         <td className="p-4 text-gray-600">{s.kelas_pengajian?.nama}</td>
                         <td className="p-4 text-gray-600">{s.kamar || '-'}</td>
+                        {kategoriVendor.map(k => (
+                          <td key={k.id} className="p-4 text-sm">
+                            {renderVendor(s, k)}
+                          </td>
+                        ))}
                         <td className="p-4">
                           <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border ${
                             s.status === 'aktif' 
@@ -362,9 +499,16 @@ const DataSantri = () => {
                       </span>
                     </div>
                     
-                    <div className="flex items-center text-sm text-gray-600 mb-4 bg-gray-50 p-2 rounded-md">
+                    <div className="flex items-center text-sm text-gray-600 mb-2 bg-gray-50 p-2 rounded-md">
                       <span className="font-medium mr-2">Kamar:</span> {s.kamar || '-'}
                     </div>
+                    {kategoriVendor.map(k => (
+                      <div key={k.id} className="flex items-center gap-2 text-sm text-gray-600 mb-2 bg-gray-50 p-2 rounded-md">
+                        <span className="font-medium shrink-0">Vendor {k.nama}:</span>
+                        <div className="flex-1 min-w-0">{renderVendor(s, k)}</div>
+                      </div>
+                    ))}
+                    <div className="mb-2" />
                     
                     <div className="flex grid grid-cols-3 gap-2 mt-2 pt-4 border-t border-gray-100">
                       <button 

@@ -200,7 +200,7 @@ const namaFile = (lap: LaporanVendor, ext: string) =>
     .replace(/[\\/:*?"<>|]/g, '')
     .replace(/\s+/g, '_') + ext;
 
-function gambarCentang(doc: jsPDF, cx: number, cy: number) {
+export function gambarCentang(doc: jsPDF, cx: number, cy: number) {
   doc.setDrawColor(22, 130, 60);
   doc.setLineWidth(1.8);
   doc.setLineCap('round' as any);
