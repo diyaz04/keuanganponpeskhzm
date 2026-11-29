@@ -1,8 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, User, MapPin, Calendar, BookOpen, Clock, Activity, Download, Wallet } from 'lucide-react';
+import { ArrowLeft, User, MapPin, Calendar, BookOpen, Clock, Activity, Download, Wallet, AlertTriangle, CheckCircle2, Receipt, FileDown, Loader2 } from 'lucide-react';
 import { exportTabunganSantri } from '@/lib/exportTabungan';
+import { hitungTagihan, fetchKategoriRutin, TAGIHAN_MULAI, type KategoriRutin } from '@/lib/tunggakan';
+import { formatBulan } from '@/lib/format';
+import { downloadSuratTunggakan } from '@/lib/suratTunggakan';
 
 interface SantriDetail {
   id: string;
@@ -19,6 +22,7 @@ interface SantriDetail {
 
 interface TransaksiMasuk {
   id: string;
+  kategori_id: string;
   kategori_pembayaran: { nama: string };
   nominal: number;
   tanggal_transaksi: string;
@@ -34,17 +38,20 @@ interface TabunganMutasi {
   nominal: number;
   saldo_berjalan: number;
   tanggal_transaksi: string;
+  keterangan: string | null;
   user_roles: { nama_lengkap: string };
 }
 
 const DetailSantri = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'biodata' | 'transaksi' | 'tabungan'>('biodata');
+  const [activeTab, setActiveTab] = useState<'tagihan' | 'biodata' | 'transaksi' | 'tabungan'>('tagihan');
   
   const [santri, setSantri] = useState<SantriDetail | null>(null);
   const [transaksi, setTransaksi] = useState<TransaksiMasuk[]>([]);
   const [tabungan, setTabungan] = useState<TabunganMutasi[]>([]);
+  const [kategoriRutin, setKategoriRutin] = useState<KategoriRutin[]>([]);
+  const [downloadingSurat, setDownloadingSurat] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -70,7 +77,7 @@ const DetailSantri = () => {
       const { data: dataTrx, error: errTrx } = await supabase
         .from('transaksi_masuk')
         .select(`
-          id, nominal, tanggal_transaksi, periode_bulan, periode_tahun, catatan,
+          id, kategori_id, nominal, tanggal_transaksi, periode_bulan, periode_tahun, catatan,
           kategori_pembayaran(nama),
           user_roles!transaksi_masuk_input_by_fkey(nama_lengkap)
         `)
@@ -83,13 +90,16 @@ const DetailSantri = () => {
       const { data: dataTabungan, error: errTabungan } = await supabase
         .from('tabungan_mutasi')
         .select(`
-          id, tipe, nominal, saldo_berjalan, tanggal_transaksi,
+          id, tipe, nominal, saldo_berjalan, tanggal_transaksi, keterangan,
           user_roles!tabungan_mutasi_input_by_fkey(nama_lengkap)
         `)
         .eq('santri_id', id)
         .order('tanggal_transaksi', { ascending: false });
         
       if (!errTabungan) setTabungan(dataTabungan as any);
+
+      // 4. Kategori tagihan rutin (untuk hitung tunggakan)
+      setKategoriRutin(await fetchKategoriRutin());
 
     } catch (error) {
       console.error('Error fetching detail santri:', error);
@@ -104,6 +114,15 @@ const DetailSantri = () => {
     const namaBulan = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     return namaBulan[bulan - 1] || '-';
   };
+
+  const ringkasan = useMemo(
+    () =>
+      hitungTagihan(kategoriRutin, transaksi, {
+        tanggalMasuk: santri?.tanggal_masuk,
+        tanggalKeluar: santri?.status === 'keluar' ? santri?.tanggal_keluar : null,
+      }),
+    [kategoriRutin, transaksi, santri]
+  );
 
   if (loading) {
     return (
@@ -148,8 +167,76 @@ const DetailSantri = () => {
       </div>
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+        {/* Jumlah Tunggakan */}
+        <div className={`rounded-2xl p-6 mb-8 shadow-sm border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 ${
+          ringkasan.totalTunggakan > 0 ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'
+        }`}>
+          <div className="flex items-start">
+            <div className={`h-12 w-12 rounded-xl flex items-center justify-center mr-4 shrink-0 ${ringkasan.totalTunggakan > 0 ? 'bg-red-100' : 'bg-green-100'}`}>
+              {ringkasan.totalTunggakan > 0
+                ? <AlertTriangle className="h-6 w-6 text-red-600" />
+                : <CheckCircle2 className="h-6 w-6 text-green-600" />}
+            </div>
+            <div>
+              <p className={`text-sm font-semibold ${ringkasan.totalTunggakan > 0 ? 'text-red-700' : 'text-green-700'}`}>
+                Jumlah Tunggakan
+              </p>
+              <p className={`text-3xl font-black ${ringkasan.totalTunggakan > 0 ? 'text-red-700' : 'text-green-700'}`}>
+                Rp {ringkasan.totalTunggakan.toLocaleString('id-ID')}
+              </p>
+              <p className="text-xs text-gray-600 mt-1">
+                Terhitung sejak {formatBulan(TAGIHAN_MULAI.bulan)} {TAGIHAN_MULAI.tahun}
+                {ringkasan.bulanMenunggak > 0 && ` • ${ringkasan.bulanMenunggak} bulan belum lunas`}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-3 sm:items-end">
+          <div className="grid grid-cols-2 gap-4 text-sm sm:text-right">
+            <div>
+              <p className="text-gray-500">Total Tagihan</p>
+              <p className="font-bold text-gray-900">Rp {ringkasan.totalTagihan.toLocaleString('id-ID')}</p>
+            </div>
+            <div>
+              <p className="text-gray-500">Sudah Dibayar</p>
+              <p className="font-bold text-gray-900">Rp {ringkasan.totalDibayar.toLocaleString('id-ID')}</p>
+            </div>
+          </div>
+          {ringkasan.totalTunggakan > 0 && (
+            <button
+              onClick={async () => {
+                setDownloadingSurat(true);
+                try {
+                  await downloadSuratTunggakan({
+                    nama: santri.nama,
+                    kelas: santri.kelas_pengajian?.nama,
+                    kode: santri.id.replace(/-/g, '').slice(0, 6).toUpperCase(),
+                    ringkasan,
+                    saldoTabungan: saldoTerakhir,
+                  });
+                } catch (e: any) {
+                  alert('Gagal membuat surat: ' + (e?.message || 'terjadi kesalahan'));
+                } finally {
+                  setDownloadingSurat(false);
+                }
+              }}
+              disabled={downloadingSurat}
+              className="inline-flex items-center justify-center px-4 py-2 bg-red-600 text-white rounded-lg text-sm font-bold hover:bg-red-700 transition-colors disabled:opacity-60"
+            >
+              {downloadingSurat ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <FileDown className="h-4 w-4 mr-2" />}
+              Surat Tagihan (PDF)
+            </button>
+          )}
+          </div>
+        </div>
+
         {/* Custom Tabs */}
         <div className="bg-white p-1 rounded-xl shadow-sm border border-gray-100 inline-flex mb-8 overflow-x-auto max-w-full">
+          <button
+            onClick={() => setActiveTab('tagihan')}
+            className={`flex items-center px-5 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-all ${activeTab === 'tagihan' ? 'bg-slate-900 text-white shadow' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'}`}
+          >
+            <Receipt className="h-4 w-4 mr-2" /> Riwayat Tagihan
+          </button>
           <button
             onClick={() => setActiveTab('biodata')}
             className={`flex items-center px-5 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-all ${activeTab === 'biodata' ? 'bg-slate-900 text-white shadow' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'}`}
@@ -172,6 +259,68 @@ const DetailSantri = () => {
             </span>
           </button>
         </div>
+
+        {/* TAB 0: RIWAYAT TAGIHAN */}
+        {activeTab === 'tagihan' && (
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden animate-in fade-in duration-300">
+            {ringkasan.baris.length === 0 ? (
+              <div className="p-12 text-center">
+                <Receipt className="h-12 w-12 text-gray-300 mx-auto mb-4" />
+                <h3 className="text-lg font-medium text-gray-900">Belum ada tagihan</h3>
+                <p className="text-gray-500 mt-1">
+                  Tidak ada tagihan rutin sejak {formatBulan(TAGIHAN_MULAI.bulan)} {TAGIHAN_MULAI.tahun}
+                  {kategoriRutin.length === 0 && ' (belum ada kategori rutin aktif)'}.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50 border-b border-gray-200">
+                      <th className="p-4 font-semibold text-gray-700">Periode</th>
+                      <th className="p-4 font-semibold text-gray-700">Jenis Tagihan</th>
+                      <th className="p-4 font-semibold text-gray-700 text-right">Tagihan</th>
+                      <th className="p-4 font-semibold text-gray-700 text-right">Dibayar</th>
+                      <th className="p-4 font-semibold text-gray-700 text-right">Kurang</th>
+                      <th className="p-4 font-semibold text-gray-700">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {ringkasan.baris.map((b) => (
+                      <tr key={`${b.tahun}-${b.bulan}-${b.kategori_id}`} className="hover:bg-slate-50 transition-colors">
+                        <td className="p-4 text-gray-900 font-medium whitespace-nowrap">{formatBulan(b.bulan)} {b.tahun}</td>
+                        <td className="p-4 text-gray-700">{b.kategori_nama}</td>
+                        <td className="p-4 text-gray-700 text-right whitespace-nowrap">Rp {b.tagihan.toLocaleString('id-ID')}</td>
+                        <td className="p-4 text-gray-700 text-right whitespace-nowrap">Rp {b.dibayar.toLocaleString('id-ID')}</td>
+                        <td className={`p-4 text-right font-bold whitespace-nowrap ${b.kurang > 0 ? 'text-red-600' : 'text-gray-400'}`}>
+                          Rp {b.kurang.toLocaleString('id-ID')}
+                        </td>
+                        <td className="p-4">
+                          <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${
+                            b.status === 'lunas' ? 'bg-green-100 text-green-700'
+                              : b.status === 'kurang' ? 'bg-amber-100 text-amber-700'
+                              : 'bg-red-100 text-red-700'
+                          }`}>
+                            {b.status === 'lunas' ? 'LUNAS' : b.status === 'kurang' ? 'KURANG' : 'BELUM BAYAR'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-gray-50 border-t-2 border-gray-200">
+                    <tr>
+                      <td colSpan={2} className="p-4 font-bold text-gray-900 text-right">TOTAL</td>
+                      <td className="p-4 font-bold text-gray-900 text-right whitespace-nowrap">Rp {ringkasan.totalTagihan.toLocaleString('id-ID')}</td>
+                      <td className="p-4 font-bold text-gray-900 text-right whitespace-nowrap">Rp {ringkasan.totalDibayar.toLocaleString('id-ID')}</td>
+                      <td className="p-4 font-bold text-red-600 text-right whitespace-nowrap">Rp {ringkasan.totalTunggakan.toLocaleString('id-ID')}</td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* TAB 1: BIODATA */}
         {activeTab === 'biodata' && (
@@ -319,6 +468,7 @@ const DetailSantri = () => {
                       <tr className="bg-gray-50 border-b border-gray-200">
                         <th className="p-4 font-semibold text-gray-700">Tanggal</th>
                         <th className="p-4 font-semibold text-gray-700">Tipe Mutasi</th>
+                        <th className="p-4 font-semibold text-gray-700">Keterangan</th>
                         <th className="p-4 font-semibold text-gray-700">Nominal</th>
                         <th className="p-4 font-semibold text-gray-700">Saldo Berjalan</th>
                         <th className="p-4 font-semibold text-gray-700">Teller/Petugas</th>
@@ -335,6 +485,7 @@ const DetailSantri = () => {
                               {mutasi.tipe === 'setor' ? '+ SETOR' : '- TARIK'}
                             </span>
                           </td>
+                          <td className="p-4 text-gray-600 text-sm min-w-[10rem]">{mutasi.keterangan || '-'}</td>
                           <td className={`p-4 font-bold whitespace-nowrap ${mutasi.tipe === 'setor' ? 'text-blue-600' : 'text-orange-600'}`}>
                             Rp {mutasi.nominal.toLocaleString('id-ID')}
                           </td>

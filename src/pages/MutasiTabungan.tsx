@@ -17,6 +17,7 @@ interface MutasiHistory {
   nominal: number;
   saldo_berjalan: number;
   tanggal_transaksi: string;
+  keterangan: string | null;
   user_roles: { nama_lengkap: string };
 }
 
@@ -35,7 +36,8 @@ const MutasiTabungan = () => {
   const [formData, setFormData] = useState({
     tipe: 'setor' as 'setor' | 'tarik',
     nominal_text: '0',
-    tanggal_transaksi: new Date().toISOString().split('T')[0]
+    tanggal_transaksi: new Date().toISOString().split('T')[0],
+    keterangan: ''
   });
   
   const [loadingSantri, setLoadingSantri] = useState(false);
@@ -72,7 +74,7 @@ const MutasiTabungan = () => {
     const { data: hist } = await supabase
       .from('tabungan_mutasi')
       .select(`
-        id, tipe, nominal, saldo_berjalan, tanggal_transaksi,
+        id, tipe, nominal, saldo_berjalan, tanggal_transaksi, keterangan,
         user_roles!inner(nama_lengkap)
       `)
       .eq('santri_id', santriId)
@@ -149,6 +151,10 @@ const MutasiTabungan = () => {
     if (formData.tipe === 'tarik' && nominalNum > lastBalance) {
       return alert(`Gagal: Saldo tidak mencukupi! Maksimal penarikan adalah Rp ${formatRupiah(lastBalance)}`);
     }
+    const keterangan = formData.keterangan.trim();
+    if (formData.tipe === 'tarik' && !keterangan) {
+      return alert('Keterangan penarikan wajib diisi (uangnya dipakai untuk apa).');
+    }
 
     setSaving(true);
     try {
@@ -163,6 +169,7 @@ const MutasiTabungan = () => {
         nominal: nominalNum,
         saldo_berjalan: newSaldo,
         tanggal_transaksi: formData.tanggal_transaksi,
+        keterangan: keterangan || null,
         input_by: user.id
       }]);
 
@@ -172,7 +179,7 @@ const MutasiTabungan = () => {
       setTimeout(() => setShowSuccess(false), 3000);
       
       // Reset form & Refresh Data
-      setFormData(prev => ({ ...prev, nominal_text: '0' }));
+      setFormData(prev => ({ ...prev, nominal_text: '0', keterangan: '' }));
       fetchSantriData(selectedSantri.id);
       fetchGlobalTotal(); // update global dashboard
       
@@ -350,6 +357,25 @@ const MutasiTabungan = () => {
                   )}
                 </div>
 
+                <div className="mb-8 -mt-2">
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    {formData.tipe === 'tarik' ? (
+                      <>Keterangan Penarikan <span className="text-red-500">*</span></>
+                    ) : (
+                      <>Keterangan <span className="text-gray-400 font-normal">(opsional)</span></>
+                    )}
+                  </label>
+                  <textarea
+                    value={formData.keterangan}
+                    onChange={(e) => setFormData({ ...formData, keterangan: e.target.value })}
+                    rows={2}
+                    maxLength={300}
+                    required={formData.tipe === 'tarik'}
+                    placeholder={formData.tipe === 'tarik' ? 'Contoh: beli kitab, ongkos pulang, berobat...' : 'Contoh: titipan dari orang tua'}
+                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-khzm-green outline-none resize-none"
+                  />
+                </div>
+
                 <button 
                   type="submit"
                   disabled={saving || (formData.tipe === 'tarik' && parseRupiah(formData.nominal_text) > lastBalance)}
@@ -396,6 +422,7 @@ const MutasiTabungan = () => {
                         <tr className="bg-gray-50 border-b border-gray-200">
                           <th className="p-3 font-semibold text-gray-700 text-sm">Tanggal</th>
                           <th className="p-3 font-semibold text-gray-700 text-sm">Sandi</th>
+                          <th className="p-3 font-semibold text-gray-700 text-sm">Keterangan</th>
                           <th className="p-3 font-semibold text-gray-700 text-sm text-right">Mutasi</th>
                           <th className="p-3 font-semibold text-gray-700 text-sm text-right">Saldo</th>
                         </tr>
@@ -411,6 +438,7 @@ const MutasiTabungan = () => {
                                 {hist.tipe === 'setor' ? 'SETOR' : 'TARIK'}
                               </span>
                             </td>
+                            <td className="p-3 text-gray-600 text-sm min-w-[10rem]">{hist.keterangan || '-'}</td>
                             <td className={`p-3 font-bold text-sm text-right whitespace-nowrap ${
                               hist.tipe === 'setor' ? 'text-blue-600' : 'text-orange-600'
                             }`}>

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { WifiOff, Loader2 } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
-import LandingPage from './pages/LandingPage';
+import CekTagihan from './pages/CekTagihan';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import KelolaUser from './pages/KelolaUser';
@@ -52,7 +52,8 @@ function App() {
       )}
       <Routes>
         {/* Public Routes */}
-        <Route path="/" element={<LandingPage />} />
+        <Route path="/" element={<CekTagihan />} />
+        <Route path="/cek-tagihan" element={<CekTagihan />} />
         <Route path="/login" element={!user ? <Login /> : <Navigate to="/dashboard" />} />
         
         {/* Rute yang membutuhkan login, dibungkus AppLayout */}

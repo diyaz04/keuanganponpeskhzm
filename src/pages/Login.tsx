@@ -46,7 +46,7 @@ const Login = () => {
           className="flex items-center text-sm font-medium text-gray-500 hover:text-khzm-green transition-colors bg-white px-4 py-2 rounded-lg shadow-sm border border-gray-100"
         >
           <ArrowLeft className="w-4 h-4 mr-2" />
-          Kembali ke Halaman Utama
+          Kembali ke Cek Tagihan
         </button>
       </div>
 

@@ -11,6 +11,7 @@ interface MutasiRow {
   saldo_berjalan: number;
   tanggal_transaksi: string;
   created_at: string;
+  keterangan: string | null;
   user_roles: { nama_lengkap: string } | null;
 }
 
@@ -37,7 +38,7 @@ async function fetchAllPages<T>(
 }
 
 const MUTASI_SELECT =
-  'santri_id, tipe, nominal, saldo_berjalan, tanggal_transaksi, created_at, user_roles(nama_lengkap)';
+  'santri_id, tipe, nominal, saldo_berjalan, tanggal_transaksi, created_at, keterangan, user_roles(nama_lengkap)';
 
 const todayStr = () => new Date().toISOString().split('T')[0];
 
@@ -92,7 +93,7 @@ export async function exportTabunganSantri(santri: SantriInfo) {
     ['Kamar', santri.kamar || '-'],
     ['Tanggal Cetak', todayStr()],
     [],
-    ['No', 'Tanggal', 'Tipe', 'Setoran (Rp)', 'Penarikan (Rp)', 'Saldo (Rp)', 'Petugas'],
+    ['No', 'Tanggal', 'Tipe', 'Setoran (Rp)', 'Penarikan (Rp)', 'Saldo (Rp)', 'Keterangan', 'Petugas'],
   ];
   const headerRows = header.length;
 
@@ -103,16 +104,17 @@ export async function exportTabunganSantri(santri: SantriInfo) {
     r.tipe === 'setor' ? Number(r.nominal) : '',
     r.tipe === 'tarik' ? Number(r.nominal) : '',
     Number(r.saldo_berjalan),
+    r.keterangan || '-',
     r.user_roles?.nama_lengkap || '-',
   ]);
 
   const footer = [
     [],
-    ['', '', 'TOTAL', totalSetor, totalTarik, totalSetor - totalTarik, ''],
+    ['', '', 'TOTAL', totalSetor, totalTarik, totalSetor - totalTarik, '', ''],
   ];
 
   const ws = XLSX.utils.aoa_to_sheet([...header, ...body, ...footer]);
-  setColWidths(ws, [6, 14, 10, 16, 16, 16, 24]);
+  setColWidths(ws, [6, 14, 10, 16, 16, 16, 36, 24]);
   formatCols(ws, [3, 4, 5], headerRows);
 
   const wb = XLSX.utils.book_new();
@@ -201,13 +203,14 @@ export async function exportTabunganSemua(options: { sertakanNonAktif?: boolean 
       m.tipe === 'setor' ? 'Setor' : 'Tarik',
       Number(m.nominal),
       Number(m.saldo_berjalan),
+      m.keterangan || '-',
       m.user_roles?.nama_lengkap || '-',
     ]);
   const wsDetail = XLSX.utils.aoa_to_sheet([
-    ['No', 'Tanggal', 'Nama Santri', 'Tipe', 'Nominal (Rp)', 'Saldo Setelahnya (Rp)', 'Petugas'],
+    ['No', 'Tanggal', 'Nama Santri', 'Tipe', 'Nominal (Rp)', 'Saldo Setelahnya (Rp)', 'Keterangan', 'Petugas'],
     ...detail,
   ]);
-  setColWidths(wsDetail, [6, 14, 32, 10, 16, 20, 24]);
+  setColWidths(wsDetail, [6, 14, 32, 10, 16, 20, 36, 24]);
   formatCols(wsDetail, [4, 5], 1);
 
   const wb = XLSX.utils.book_new();
