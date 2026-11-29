@@ -175,8 +175,9 @@ const Dashboard = () => {
     try {
       // Logic Tunggakan:
       // Ambil santri aktif & kategori rutin
-      const { data: santriList } = await supabase.from('santri').select('id, nama').eq('status', 'aktif');
-      const { data: kategoriList } = await supabase.from('kategori_pembayaran').select('id, nama').eq('is_active', true).eq('tipe', 'rutin');
+      // select('*') agar tetap jalan walau kolom jenis / wajib_kalong (migration 00014) belum ada
+      const { data: santriList } = await supabase.from('santri').select('*').eq('status', 'aktif');
+      const { data: kategoriList } = await supabase.from('kategori_pembayaran').select('*').eq('is_active', true).eq('tipe', 'rutin');
       
       if (!santriList || !kategoriList) return;
 
@@ -195,6 +196,10 @@ const Dashboard = () => {
 
       for (const santri of santriList) {
         for (const kat of kategoriList) {
+          // Santri kalong hanya wajib membayar kategori wajib_kalong (listrik)
+          if (santri.jenis === 'kalong' && kat.wajib_kalong !== true) continue;
+          // Dikecualikan untuk santri ini (mis. makan dikirim dari rumah)
+          if (Array.isArray(santri.kategori_bebas) && santri.kategori_bebas.includes(kat.id)) continue;
           const bayarBulanIni = trxList?.some(t => t.santri_id === santri.id && t.kategori_id === kat.id && t.periode_bulan === currentMonth);
           const bayarBulanLalu = trxList?.some(t => t.santri_id === santri.id && t.kategori_id === kat.id && t.periode_bulan === prevMonth);
           

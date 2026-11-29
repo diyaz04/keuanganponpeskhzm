@@ -10,6 +10,7 @@ interface Kategori {
   tipe: 'rutin' | 'tabungan';
   is_active: boolean;
   vendor_list: string[] | null;
+  wajib_kalong?: boolean | null;
 }
 
 const MasterKategori = () => {
@@ -24,8 +25,11 @@ const MasterKategori = () => {
     nama: '',
     nominal_default: 0,
     tipe: 'rutin' as 'rutin' | 'tabungan',
-    vendor_list: [] as string[]
+    vendor_list: [] as string[],
+    wajib_kalong: false
   });
+  // Kolom wajib_kalong baru ada setelah migration 00014
+  const kolomKalongAda = kategori.some(k => 'wajib_kalong' in k);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -56,7 +60,8 @@ const MasterKategori = () => {
         nama: k.nama,
         nominal_default: k.nominal_default,
         tipe: k.tipe,
-        vendor_list: k.vendor_list || []
+        vendor_list: k.vendor_list || [],
+        wajib_kalong: k.wajib_kalong === true
       });
     } else {
       setEditingId(null);
@@ -64,7 +69,8 @@ const MasterKategori = () => {
         nama: '',
         nominal_default: 0,
         tipe: 'rutin',
-        vendor_list: []
+        vendor_list: [],
+        wajib_kalong: false
       });
     }
     setIsModalOpen(true);
@@ -88,7 +94,8 @@ const MasterKategori = () => {
             nama: formData.nama,
             nominal_default: formData.nominal_default,
             tipe: formData.tipe,
-            vendor_list: formData.vendor_list.length > 0 ? formData.vendor_list : null
+            vendor_list: formData.vendor_list.length > 0 ? formData.vendor_list : null,
+            ...(kolomKalongAda ? { wajib_kalong: formData.tipe === 'rutin' && formData.wajib_kalong } : {})
           })
           .eq('id', editingId);
           
@@ -102,7 +109,8 @@ const MasterKategori = () => {
             nominal_default: formData.nominal_default,
             tipe: formData.tipe,
             is_active: true,
-            vendor_list: formData.vendor_list.length > 0 ? formData.vendor_list : null
+            vendor_list: formData.vendor_list.length > 0 ? formData.vendor_list : null,
+            ...(kolomKalongAda ? { wajib_kalong: formData.tipe === 'rutin' && formData.wajib_kalong } : {})
           }]);
           
         if (error) throw error;
@@ -187,6 +195,11 @@ const MasterKategori = () => {
                           }`}>
                             {k.tipe.toUpperCase()}
                           </span>
+                          {k.wajib_kalong && (
+                            <span className="ml-1.5 inline-flex px-2 py-1 rounded-md text-xs font-medium bg-sky-50 text-sky-700" title="Juga wajib untuk santri kalong">
+                              + KALONG
+                            </span>
+                          )}
                         </td>
                         <td className="p-4">
                           <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium ${
@@ -338,6 +351,21 @@ const MasterKategori = () => {
                     </label>
                   </div>
                 </div>
+
+                {formData.tipe === 'rutin' && kolomKalongAda && (
+                  <label className="flex items-start gap-3 rounded-lg border border-sky-200 bg-sky-50 p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.wajib_kalong}
+                      onChange={(e) => setFormData({ ...formData, wajib_kalong: e.target.checked })}
+                      className="mt-0.5 h-4 w-4 text-khzm-green focus:ring-khzm-green rounded"
+                    />
+                    <span className="text-sm text-gray-700">
+                      <span className="font-medium">Wajib juga untuk santri kalong</span>
+                      <span className="block text-xs text-gray-500">Santri kalong hanya ditagih kategori yang dicentang ini (misal: Listrik).</span>
+                    </span>
+                  </label>
+                )}
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Opsi Vendor (Opsional)</label>

@@ -18,6 +18,8 @@ interface SantriDetail {
   tanggal_lahir: string;
   alamat: string;
   status: 'aktif' | 'keluar';
+  jenis?: 'mukim' | 'kalong' | null;
+  kategori_bebas?: string[] | null;
   tanggal_masuk: string;
   tanggal_keluar: string | null;
 }
@@ -163,6 +165,8 @@ const DetailSantri = () => {
       hitungTagihan(kategoriRutin, transaksi, {
         tanggalMasuk: santri?.tanggal_masuk,
         tanggalKeluar: santri?.status === 'keluar' ? santri?.tanggal_keluar : null,
+        jenis: santri?.jenis,
+        kategoriBebas: santri?.kategori_bebas,
       }),
     [kategoriRutin, transaksi, santri]
   );
@@ -228,6 +232,18 @@ const DetailSantri = () => {
                 <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${santri.status === 'aktif' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
                   {santri.status.toUpperCase()}
                 </span>
+                {santri.jenis === 'kalong' && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700" title="Santri kalong: hanya wajib bayar tagihan listrik">
+                    KALONG
+                  </span>
+                )}
+                {kategoriRutin
+                  .filter(k => (santri.kategori_bebas || []).includes(k.id))
+                  .map(k => (
+                    <span key={k.id} className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800" title="Dikecualikan dari tagihan ini">
+                      BEBAS {k.nama.toUpperCase()}
+                    </span>
+                  ))}
                 <span>•</span>
                 <span>{santri.kamar || 'Belum ada kamar'}</span>
               </div>
@@ -288,6 +304,7 @@ const DetailSantri = () => {
               <p className="text-xs text-gray-600 mt-1">
                 Terhitung sejak {formatBulan(TAGIHAN_MULAI.bulan)} {TAGIHAN_MULAI.tahun}
                 {ringkasan.bulanMenunggak > 0 && ` • ${ringkasan.bulanMenunggak} bulan belum lunas`}
+                {santri.jenis === 'kalong' && ' • Santri kalong: hanya tagihan listrik'}
               </p>
             </div>
           </div>

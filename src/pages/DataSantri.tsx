@@ -7,6 +7,7 @@ import {
   fetchKategoriVendor, fetchPetaVendor, simpanVendorSantri, isiVendorDariRiwayat, pesanErrorVendor,
   type KategoriVendor, type PetaVendor,
 } from '@/lib/vendorSantri';
+import { fetchKategoriRutin, type KategoriRutin } from '@/lib/tunggakan';
 
 interface Santri {
   id: string;
@@ -18,6 +19,8 @@ interface Santri {
   tanggal_lahir: string;
   alamat: string;
   status: 'aktif' | 'keluar';
+  jenis?: 'mukim' | 'kalong' | null;
+  kategori_bebas?: string[] | null;
   tanggal_masuk: string;
   tanggal_keluar: string | null;
 }
@@ -40,6 +43,7 @@ const DataSantri = () => {
   const [savingVendor, setSavingVendor] = useState<string | null>(null);
   const [mengisiVendor, setMengisiVendor] = useState(false);
   const [vendorFilter, setVendorFilter] = useState<string>('semua');
+  const [kategoriRutin, setKategoriRutin] = useState<KategoriRutin[]>([]);
   const [kelas, setKelas] = useState<Kelas[]>([]);
   const [loading, setLoading] = useState(true);
   
@@ -47,6 +51,7 @@ const DataSantri = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'semua' | 'aktif' | 'keluar'>('aktif');
   const [kelasFilter, setKelasFilter] = useState<string>('semua');
+  const [jenisFilter, setJenisFilter] = useState<'semua' | 'mukim' | 'kalong'>('semua');
 
   // Modals
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -61,7 +66,9 @@ const DataSantri = () => {
     tempat_lahir: '',
     tanggal_lahir: '',
     alamat: '',
-    tanggal_masuk: new Date().toISOString().split('T')[0]
+    tanggal_masuk: new Date().toISOString().split('T')[0],
+    jenis: 'mukim' as 'mukim' | 'kalong',
+    kategori_bebas: [] as string[]
   });
   const [tanggalKeluar, setTanggalKeluar] = useState(new Date().toISOString().split('T')[0]);
   const [saving, setSaving] = useState(false);
@@ -69,6 +76,7 @@ const DataSantri = () => {
   useEffect(() => {
     fetchKelas();
     muatVendor();
+    fetchKategoriRutin().then(setKategoriRutin).catch(err => console.error('Error fetching kategori rutin:', err));
   }, []);
 
   const muatVendor = async () => {
@@ -201,7 +209,9 @@ const DataSantri = () => {
         tempat_lahir: s.tempat_lahir || '',
         tanggal_lahir: s.tanggal_lahir || '',
         alamat: s.alamat || '',
-        tanggal_masuk: s.tanggal_masuk || new Date().toISOString().split('T')[0]
+        tanggal_masuk: s.tanggal_masuk || new Date().toISOString().split('T')[0],
+        jenis: s.jenis === 'kalong' ? 'kalong' : 'mukim',
+        kategori_bebas: Array.isArray(s.kategori_bebas) ? s.kategori_bebas : []
       });
     } else {
       setEditingId(null);
@@ -212,7 +222,9 @@ const DataSantri = () => {
         tempat_lahir: '',
         tanggal_lahir: '',
         alamat: '',
-        tanggal_masuk: new Date().toISOString().split('T')[0]
+        tanggal_masuk: new Date().toISOString().split('T')[0],
+        jenis: 'mukim',
+        kategori_bebas: []
       });
     }
     setIsModalOpen(true);
@@ -230,7 +242,10 @@ const DataSantri = () => {
         tempat_lahir: formData.tempat_lahir,
         tanggal_lahir: formData.tanggal_lahir || null,
         alamat: formData.alamat,
-        tanggal_masuk: formData.tanggal_masuk
+        tanggal_masuk: formData.tanggal_masuk,
+        // kolom jenis baru ada setelah migration 00014
+        ...(kolomJenisAda ? { jenis: formData.jenis } : {}),
+        ...(kolomBebasAda ? { kategori_bebas: formData.kategori_bebas } : {})
       };
 
       if (editingId) {
@@ -283,7 +298,12 @@ const DataSantri = () => {
   };
 
   // Filter local for search bar
+  const kolomJenisAda = santri.some(s => 'jenis' in s);
+  const kolomBebasAda = santri.some(s => 'kategori_bebas' in s);
+  const namaKategori = (id: string) => kategoriRutin.find(k => k.id === id)?.nama;
+
   const filteredSantri = santri.filter(s => {
+    if (jenisFilter !== 'semua' && (s.jenis === 'kalong' ? 'kalong' : 'mukim') !== jenisFilter) return false;
     const cocokCari =
       s.nama.toLowerCase().includes(search.toLowerCase()) ||
       (s.kamar && s.kamar.toLowerCase().includes(search.toLowerCase()));
@@ -382,6 +402,23 @@ const DataSantri = () => {
                   </div>
                 </div>
 
+                {kolomJenisAda && (
+                  <div className="relative">
+                    <select
+                      value={jenisFilter}
+                      onChange={(e) => setJenisFilter(e.target.value as any)}
+                      className="block w-full pl-3 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-khzm-green focus:border-khzm-green appearance-none bg-white"
+                    >
+                      <option value="semua">Semua Jenis</option>
+                      <option value="mukim">Mukim</option>
+                      <option value="kalong">Kalong</option>
+                    </select>
+                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-500">
+                      <Filter className="h-4 w-4" />
+                    </div>
+                  </div>
+                )}
+
                 {vendorUtama && !vendorError && (
                   <div className="relative">
                     <select
@@ -432,7 +469,15 @@ const DataSantri = () => {
                   <tbody className="divide-y divide-gray-100">
                     {filteredSantri.map((s) => (
                       <tr key={s.id} className="hover:bg-slate-50 transition-colors group">
-                        <td className="p-4 font-medium text-gray-900">{s.nama}</td>
+                        <td className="p-4 font-medium text-gray-900">
+                        {s.nama}
+                        {(s.kategori_bebas || []).map(id => namaKategori(id) && (
+                          <span key={id} className="ml-2 inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 align-middle" title="Dibebaskan dari tagihan ini">BEBAS {namaKategori(id)!.toUpperCase()}</span>
+                        ))}
+                        {s.jenis === 'kalong' && (
+                          <span className="ml-2 inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700 align-middle" title="Santri kalong: hanya wajib bayar listrik">KALONG</span>
+                        )}
+                        </td>
                         <td className="p-4 text-gray-600">{s.kelas_pengajian?.nama}</td>
                         <td className="p-4 text-gray-600">{s.kamar || '-'}</td>
                         {kategoriVendor.map(k => (
@@ -489,7 +534,15 @@ const DataSantri = () => {
                   <div key={s.id} className="p-5 bg-white mb-2 shadow-sm sm:rounded-lg sm:mx-4 sm:mt-2">
                     <div className="flex justify-between items-start mb-3">
                       <div>
-                        <h3 className="font-bold text-gray-900 text-lg leading-tight">{s.nama}</h3>
+                        <h3 className="font-bold text-gray-900 text-lg leading-tight">
+                        {s.nama}
+                        {(s.kategori_bebas || []).map(id => namaKategori(id) && (
+                          <span key={id} className="ml-2 inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 align-middle">BEBAS {namaKategori(id)!.toUpperCase()}</span>
+                        ))}
+                        {s.jenis === 'kalong' && (
+                          <span className="ml-2 inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700 align-middle" title="Santri kalong: hanya wajib bayar listrik">KALONG</span>
+                        )}
+                        </h3>
                         <p className="text-sm text-gray-500 mt-0.5">{s.kelas_pengajian?.nama}</p>
                       </div>
                       <span className={`inline-flex px-2 py-1 rounded text-[10px] font-bold ${
@@ -632,6 +685,72 @@ const DataSantri = () => {
                     rows={3}
                   />
                 </div>
+
+                {kolomJenisAda && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Jenis Santri</label>
+                    <div className="grid grid-cols-2 gap-3">
+                      {(['mukim', 'kalong'] as const).map(j => (
+                        <label
+                          key={j}
+                          className={`flex items-start gap-2 rounded-lg border p-3 cursor-pointer transition-colors ${
+                            formData.jenis === j ? 'border-khzm-green bg-green-50' : 'border-gray-300 hover:bg-gray-50'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="jenis_santri"
+                            checked={formData.jenis === j}
+                            onChange={() => setFormData({ ...formData, jenis: j })}
+                            className="mt-0.5 h-4 w-4 text-khzm-green focus:ring-khzm-green"
+                          />
+                          <span className="text-sm">
+                            <span className="font-medium text-gray-900">{j === 'mukim' ? 'Mukim' : 'Kalong'}</span>
+                            <span className="block text-xs text-gray-500">
+                              {j === 'mukim' ? 'Tinggal di pesantren, semua tagihan rutin' : 'Tidak mukim, hanya wajib bayar listrik'}
+                            </span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {kolomBebasAda && kategoriRutin.length > 0 && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Dibebaskan dari Tagihan</label>
+                    <p className="text-xs text-gray-500 mb-2">
+                      Centang tagihan yang tidak berlaku untuk santri ini, misalnya Uang Makan jika makannya dikirim dari rumah.
+                      Tagihan yang dicentang tidak dihitung sebagai tunggakan.
+                    </p>
+                    <div className="space-y-2">
+                      {kategoriRutin.map(k => {
+                        const tidakBerlakuKalong = formData.jenis === 'kalong' && k.wajib_kalong !== true;
+                        const dicentang = formData.kategori_bebas.includes(k.id);
+                        return (
+                          <label key={k.id} className={`flex items-center gap-2 text-sm ${tidakBerlakuKalong ? 'text-gray-400' : 'text-gray-700 cursor-pointer'}`}>
+                            <input
+                              type="checkbox"
+                              disabled={tidakBerlakuKalong}
+                              checked={dicentang || tidakBerlakuKalong}
+                              onChange={(e) => setFormData({
+                                ...formData,
+                                kategori_bebas: e.target.checked
+                                  ? [...formData.kategori_bebas, k.id]
+                                  : formData.kategori_bebas.filter(id => id !== k.id),
+                              })}
+                              className="h-4 w-4 rounded text-khzm-green focus:ring-khzm-green"
+                            />
+                            <span>
+                              {k.nama} <span className="text-gray-400">(Rp {Number(k.nominal_default).toLocaleString('id-ID')}/bln)</span>
+                              {tidakBerlakuKalong && <span className="ml-1 text-xs">— otomatis tidak berlaku untuk kalong</span>}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Tanggal Masuk Pesantren</label>

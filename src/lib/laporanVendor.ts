@@ -25,6 +25,8 @@ export interface SantriVendorInput {
   nama: string;
   kelas: string | null;
   status: 'aktif' | 'keluar';
+  jenis?: string | null;
+  kategori_bebas?: string[] | null;
   tanggal_masuk: string | null;
   tanggal_keluar: string | null;
   pembayaran: PembayaranPeriode[];
@@ -107,8 +109,12 @@ export function susunLaporanVendor(
       tanggalMasuk: s.tanggal_masuk,
       tanggalKeluar: s.status === 'keluar' ? s.tanggal_keluar : null,
       sekarang: sampai,
+      jenis: s.jenis,
+      kategoriBebas: s.kategori_bebas,
     });
-    if (r.baris.length === 0) continue; // belum/tidak punya tagihan di periode ini
+    // belum/tidak punya tagihan di periode ini (termasuk santri kalong untuk kategori non-listrik
+    // dan santri yang dibebaskan dari kategori ini, mis. makan dari rumah)
+    if (r.baris.length === 0) continue;
     const komp = perKomponen(r.baris)[0];
     baris.push({
       nama: s.nama,
@@ -146,7 +152,7 @@ export function susunLaporanVendor(
 export async function ambilLaporanVendor(pilihan: PilihanVendor, bulan: number, tahun: number): Promise<LaporanVendor> {
   const { data: kat, error: kErr } = await supabase
     .from('kategori_pembayaran')
-    .select('id, nama, nominal_default')
+    .select('*')
     .eq('id', pilihan.kategori_id)
     .single();
   if (kErr) throw kErr;
@@ -154,7 +160,7 @@ export async function ambilLaporanVendor(pilihan: PilihanVendor, bulan: number, 
   const anggota = await fetchAllPages<any>((from, to) =>
     supabase
       .from('santri_vendor')
-      .select('santri:santri_id(id, nama, status, tanggal_masuk, tanggal_keluar, kelas_pengajian(nama))')
+      .select('santri:santri_id(*, kelas_pengajian(nama))')
       .eq('kategori_id', pilihan.kategori_id)
       .eq('vendor', pilihan.vendor)
       .range(from, to) as any
@@ -180,12 +186,14 @@ export async function ambilLaporanVendor(pilihan: PilihanVendor, bulan: number, 
   });
 
   return susunLaporanVendor(
-    { id: kat.id, nama: kat.nama, nominal_default: Number(kat.nominal_default) },
+    { id: kat.id, nama: kat.nama, nominal_default: Number(kat.nominal_default), wajib_kalong: kat.wajib_kalong ?? null },
     pilihan.vendor,
     santriList.map((s: any) => ({
       nama: s.nama,
       kelas: s.kelas_pengajian?.nama ?? null,
       status: s.status,
+      jenis: s.jenis ?? null,
+      kategori_bebas: s.kategori_bebas ?? null,
       tanggal_masuk: s.tanggal_masuk,
       tanggal_keluar: s.tanggal_keluar,
       pembayaran: bayarPerSantri.get(s.id) || [],

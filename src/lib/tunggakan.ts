@@ -7,6 +7,27 @@ export interface KategoriRutin {
   id: string;
   nama: string;
   nominal_default: number;
+  /** Tetap wajib dibayar oleh santri kalong (mis. Listrik). */
+  wajib_kalong?: boolean | null;
+}
+
+export type JenisSantri = 'mukim' | 'kalong';
+
+/** Santri kalong hanya ditagih kategori yang wajib_kalong; santri mukim ditagih semua. */
+export function kategoriUntukJenis(kategori: KategoriRutin[], jenis?: string | null): KategoriRutin[] {
+  return jenis === 'kalong' ? kategori.filter(k => k.wajib_kalong === true) : kategori;
+}
+
+/**
+ * Kategori yang benar-benar ditagihkan ke seorang santri:
+ * aturan kalong + pengecualian per santri (mis. makan dikirim dari rumah).
+ */
+export function kategoriBerlaku(
+  kategori: KategoriRutin[],
+  santri: { jenis?: string | null; kategoriBebas?: string[] | null }
+): KategoriRutin[] {
+  const bebas = new Set(santri.kategoriBebas || []);
+  return kategoriUntukJenis(kategori, santri.jenis).filter(k => !bebas.has(k.id));
 }
 
 export interface PembayaranPeriode {
@@ -42,11 +63,19 @@ const toIndex = (bulan: number, tahun: number) => tahun * 12 + (bulan - 1);
  * (atau bulan masuk santri jika lebih akhir) sampai bulan berjalan
  * (atau bulan keluar jika santri sudah keluar).
  * Tagihan = nominal_default kategori; kategori dengan nominal 0 diabaikan.
+ * Santri kalong (opts.jenis = 'kalong') hanya ditagih kategori wajib_kalong.
+ * Kategori di opts.kategoriBebas (pengecualian per santri) tidak ditagih.
  */
 export function hitungTagihan(
   kategori: KategoriRutin[],
   pembayaran: PembayaranPeriode[],
-  opts: { tanggalMasuk?: string | null; tanggalKeluar?: string | null; sekarang?: Date } = {}
+  opts: {
+    tanggalMasuk?: string | null;
+    tanggalKeluar?: string | null;
+    sekarang?: Date;
+    jenis?: string | null;
+    kategoriBebas?: string[] | null;
+  } = {}
 ): RingkasanTagihan {
   const sekarang = opts.sekarang ?? new Date();
   let start = toIndex(TAGIHAN_MULAI.bulan, TAGIHAN_MULAI.tahun);
@@ -67,7 +96,7 @@ export function hitungTagihan(
     dibayarMap.set(key, (dibayarMap.get(key) || 0) + Number(p.nominal));
   });
 
-  const kat = kategori.filter(k => Number(k.nominal_default) > 0);
+  const kat = kategoriBerlaku(kategori, opts).filter(k => Number(k.nominal_default) > 0);
   const baris: BarisTagihan[] = [];
   const bulanNunggak = new Set<number>();
 
@@ -102,14 +131,20 @@ export function hitungTagihan(
 }
 
 export async function fetchKategoriRutin(): Promise<KategoriRutin[]> {
+  // select('*') agar tetap jalan walau kolom wajib_kalong (migration 00014) belum ada
   const { data, error } = await supabase
     .from('kategori_pembayaran')
-    .select('id, nama, nominal_default')
+    .select('*')
     .eq('is_active', true)
     .eq('tipe', 'rutin')
     .order('nama');
   if (error) throw error;
-  return (data as KategoriRutin[]) || [];
+  return ((data as any[]) || []).map(k => ({
+    id: k.id,
+    nama: k.nama,
+    nominal_default: Number(k.nominal_default),
+    wajib_kalong: k.wajib_kalong ?? null,
+  }));
 }
 
 const NAMA_BULAN = [

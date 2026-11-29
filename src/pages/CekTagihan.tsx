@@ -14,6 +14,8 @@ interface SantriPublik {
   kode: string;
   nama: string;
   kelas: string | null;
+  jenis?: 'mukim' | 'kalong' | null;
+  kategori_bebas?: string[] | null;
   tanggal_masuk: string | null;
   saldo_tabungan: number;
   pembayaran: PembayaranPeriode[];
@@ -55,7 +57,11 @@ const KartuSantri = ({ s }: { s: HasilSantri }) => {
       {/* Identitas */}
       <div className="px-5 sm:px-6 py-4 border-b border-gray-100">
         <h3 className="font-bold text-lg text-gray-900">{s.nama}</h3>
-        <p className="text-sm text-gray-500">Kelas: {s.kelas || '-'}</p>
+        <p className="text-sm text-gray-500">
+          Kelas: {s.kelas || '-'}
+          {s.jenis === 'kalong' && <span className="ml-2 inline-flex px-2 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700 align-middle">SANTRI KALONG</span>}
+        </p>
+        {s.jenis === 'kalong' && <p className="text-xs text-gray-500 mt-1">Santri kalong hanya wajib membayar tagihan listrik.</p>}
       </div>
 
       {/* Jumlah tunggakan */}
@@ -178,7 +184,7 @@ const CekTagihan = () => {
       setHasil(
         santri.map(s => ({
           ...s,
-          ringkasan: hitungTagihan(kategori, s.pembayaran || [], { tanggalMasuk: s.tanggal_masuk }),
+          ringkasan: hitungTagihan(kategori, s.pembayaran || [], { tanggalMasuk: s.tanggal_masuk, jenis: s.jenis, kategoriBebas: s.kategori_bebas }),
         }))
       );
     } catch (err: any) {
