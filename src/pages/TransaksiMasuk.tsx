@@ -369,6 +369,18 @@ const TransaksiMasuk = () => {
       if (payloads.length > 0) {
         const { error } = await supabase.from('transaksi_masuk').insert(payloads);
         if (error) throw error;
+
+        // Isi vendor tetap santri jika belum diatur (tidak menimpa yang sudah ada).
+        const vendorRows = new Map<string, { santri_id: string; kategori_id: string; vendor: string }>();
+        payloads.forEach(p => {
+          if (p.vendor_terpilih) vendorRows.set(`${p.santri_id}|${p.kategori_id}`, { santri_id: p.santri_id, kategori_id: p.kategori_id, vendor: p.vendor_terpilih });
+        });
+        if (vendorRows.size > 0) {
+          const { error: vErr } = await supabase
+            .from('santri_vendor')
+            .upsert([...vendorRows.values()], { onConflict: 'santri_id,kategori_id', ignoreDuplicates: true });
+          if (vErr) console.warn('Gagal mengisi vendor santri otomatis:', vErr.message);
+        }
       }
 
       // Insert ke database untuk tabungan

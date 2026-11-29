@@ -7,7 +7,7 @@ import stempelUrl from '@/assets/surat/stempel.png';
 import { perKomponen, formatDaftarBulan, formatRentang, type RingkasanTagihan } from '@/lib/tunggakan';
 
 // ==== Identitas pesantren & penandatangan (ubah di sini bila berganti) ====
-const KOP = {
+export const KOP = {
   lembaga: 'LEMBAGA PENDIDIKAN',
   nama: 'PONDOK PESANTREN KH ZUMRATUL MUTTAQIN',
   izin: 'Izin Operasional 500032061128     NSPP 510232061423',
@@ -15,7 +15,7 @@ const KOP = {
   kodeSurat: 'PP-KHZM',
   tempat: 'Gunung Pari',
 };
-const PENANDATANGAN = {
+export const PENANDATANGAN = {
   kiri: { jabatan: "Rois 'Am Pesantren", nama: 'Rido Nurependi' },
   kanan: { jabatan: 'Bendahara Pesantren', nama: 'Wildan Abdilah' },
 };
@@ -122,7 +122,35 @@ function tulisParagraf(
   return y;
 }
 
-function garisBawah(doc: jsPDF, text: string, cx: number, y: number) {
+/** Kop surat resmi pesantren (logo, nama, izin, alamat, garis ganda). Tinggi kop sampai y=109pt. */
+export function gambarKop(doc: jsPDF, logoDataUrl: string) {
+  const pageW = doc.internal.pageSize.getWidth();
+  const L = 62;
+  const R = pageW - 62;
+  const pusatKop = 333;
+  doc.setTextColor(0, 0, 0);
+  doc.setDrawColor(0, 0, 0);
+  doc.addImage(logoDataUrl, 'PNG', L, 40, 59.5, 59.5, undefined, 'FAST');
+  doc.setFont('times', 'normal');
+  doc.setFontSize(12);
+  doc.text(KOP.lembaga, pusatKop, 55, { align: 'center' });
+  doc.setFont('times', 'bold');
+  doc.setFontSize(15);
+  doc.text(KOP.nama, pusatKop, 72, { align: 'center' });
+  doc.setFont('times', 'normal');
+  doc.setFontSize(10);
+  doc.text(KOP.izin, pusatKop, 86, { align: 'center' });
+  doc.text(KOP.alamat, pusatKop, 97, { align: 'center' });
+  doc.setLineWidth(1.8);
+  doc.line(L, 106, R, 106);
+  doc.setLineWidth(0.6);
+  doc.line(L, 109, R, 109);
+}
+
+/** Muat logo kop sebagai data URL. */
+export const muatLogoKop = () => keDataUrl(logoUrl);
+
+export function garisBawah(doc: jsPDF, text: string, cx: number, y: number) {
   const w = doc.getTextWidth(text);
   doc.setLineWidth(0.6);
   doc.line(cx - w / 2, y + 1.5, cx + w / 2, y + 1.5);
@@ -149,7 +177,6 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
   const L = 62;
   const R = pageW - 62;
   const W = R - L;
-  const pusatKop = 333;
 
   const [logo, ttdRois, ttdBendahara, stempel] = await Promise.all([
     keDataUrl(logoUrl),
@@ -158,25 +185,7 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
     TAMPILKAN_TTD ? keDataUrl(stempelUrl) : Promise.resolve(''),
   ]);
 
-  doc.setTextColor(0, 0, 0);
-  doc.setDrawColor(0, 0, 0);
-
-  // ===== KOP =====
-  doc.addImage(logo, 'PNG', L, 40, 59.5, 59.5, undefined, 'FAST');
-  doc.setFont('times', 'normal');
-  doc.setFontSize(12);
-  doc.text(KOP.lembaga, pusatKop, 55, { align: 'center' });
-  doc.setFont('times', 'bold');
-  doc.setFontSize(15);
-  doc.text(KOP.nama, pusatKop, 72, { align: 'center' });
-  doc.setFont('times', 'normal');
-  doc.setFontSize(10);
-  doc.text(KOP.izin, pusatKop, 86, { align: 'center' });
-  doc.text(KOP.alamat, pusatKop, 97, { align: 'center' });
-  doc.setLineWidth(1.8);
-  doc.line(L, 106, R, 106);
-  doc.setLineWidth(0.6);
-  doc.line(L, 109, R, 109);
+  gambarKop(doc, logo);
 
   // ===== Nomor / Perihal =====
   const nomor = `${data.kode}/${KOP.kodeSurat}/${ROMAWI[tanggal.getMonth()]}/${tanggal.getFullYear()}`;

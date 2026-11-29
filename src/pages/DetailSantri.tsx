@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, User, MapPin, Calendar, BookOpen, Clock, Activity, Download, Wallet, AlertTriangle, CheckCircle2, Receipt, FileDown, Loader2 } from 'lucide-react';
+import { ArrowLeft, User, MapPin, Calendar, BookOpen, Clock, Activity, Download, Wallet, AlertTriangle, CheckCircle2, Receipt, FileDown, Loader2, Truck } from 'lucide-react';
 import { exportTabunganSantri } from '@/lib/exportTabungan';
 import { hitungTagihan, fetchKategoriRutin, TAGIHAN_MULAI, type KategoriRutin } from '@/lib/tunggakan';
 import { formatBulan } from '@/lib/format';
@@ -52,6 +52,9 @@ const DetailSantri = () => {
   const [tabungan, setTabungan] = useState<TabunganMutasi[]>([]);
   const [kategoriRutin, setKategoriRutin] = useState<KategoriRutin[]>([]);
   const [downloadingSurat, setDownloadingSurat] = useState(false);
+  const [kategoriVendor, setKategoriVendor] = useState<{ id: string; nama: string; vendor_list: string[] }[]>([]);
+  const [santriVendor, setSantriVendor] = useState<Record<string, string>>({});
+  const [savingVendor, setSavingVendor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -101,6 +104,14 @@ const DetailSantri = () => {
       // 4. Kategori tagihan rutin (untuk hitung tunggakan)
       setKategoriRutin(await fetchKategoriRutin());
 
+      // 5. Vendor santri (untuk kategori yang punya daftar vendor)
+      const [{ data: katV }, { data: sv }] = await Promise.all([
+        supabase.from('kategori_pembayaran').select('id, nama, vendor_list').eq('is_active', true).not('vendor_list', 'is', null).order('nama'),
+        supabase.from('santri_vendor').select('kategori_id, vendor').eq('santri_id', id),
+      ]);
+      setKategoriVendor(((katV as any[]) || []).filter(k => Array.isArray(k.vendor_list) && k.vendor_list.length > 0));
+      setSantriVendor(Object.fromEntries(((sv as any[]) || []).map(r => [r.kategori_id, r.vendor])));
+
     } catch (error) {
       console.error('Error fetching detail santri:', error);
       alert('Gagal mengambil data detail santri.');
@@ -113,6 +124,32 @@ const DetailSantri = () => {
   const getBulanNama = (bulan: number) => {
     const namaBulan = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     return namaBulan[bulan - 1] || '-';
+  };
+
+  const simpanVendor = async (kategoriId: string, vendor: string) => {
+    if (!id) return;
+    setSavingVendor(kategoriId);
+    try {
+      if (vendor) {
+        const { error } = await supabase
+          .from('santri_vendor')
+          .upsert({ santri_id: id, kategori_id: kategoriId, vendor }, { onConflict: 'santri_id,kategori_id' });
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('santri_vendor').delete().eq('santri_id', id).eq('kategori_id', kategoriId);
+        if (error) throw error;
+      }
+      setSantriVendor(prev => {
+        const next = { ...prev };
+        if (vendor) next[kategoriId] = vendor;
+        else delete next[kategoriId];
+        return next;
+      });
+    } catch (e: any) {
+      alert('Gagal menyimpan vendor: ' + (e?.message || 'terjadi kesalahan'));
+    } finally {
+      setSavingVendor(null);
+    }
   };
 
   const ringkasan = useMemo(
@@ -379,6 +416,41 @@ const DetailSantri = () => {
                   </div>
                 )}
               </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 md:col-span-2">
+              <h3 className="text-lg font-bold text-gray-900 mb-1 border-b pb-2 flex items-center">
+                <Truck className="h-5 w-5 text-gray-400 mr-2" /> Vendor Pembayaran
+              </h3>
+              <p className="text-sm text-gray-500 mb-4">Vendor tetap santri ini per kategori. Dipakai untuk laporan per vendor.</p>
+              {kategoriVendor.length === 0 ? (
+                <p className="text-sm text-gray-500">Belum ada kategori pembayaran yang memakai vendor.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {kategoriVendor.map(k => (
+                    <div key={k.id}>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">{k.nama}</label>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={santriVendor[k.id] || ''}
+                          disabled={savingVendor !== null}
+                          onChange={e => simpanVendor(k.id, e.target.value)}
+                          className={`w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-khzm-green disabled:opacity-60 ${
+                            santriVendor[k.id] ? 'bg-white border-gray-300' : 'bg-amber-50 border-amber-300'
+                          }`}
+                        >
+                          <option value="">— Belum diatur —</option>
+                          {k.vendor_list.map(v => <option key={v} value={v}>{v}</option>)}
+                          {santriVendor[k.id] && !k.vendor_list.includes(santriVendor[k.id]) && (
+                            <option value={santriVendor[k.id]}>{santriVendor[k.id]} (tidak terdaftar)</option>
+                          )}
+                        </select>
+                        {savingVendor === k.id && <Loader2 className="h-4 w-4 text-khzm-green animate-spin shrink-0" />}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

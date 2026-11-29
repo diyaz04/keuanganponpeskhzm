@@ -1,12 +1,16 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { ArrowLeft, FileText, Download, Loader2, Calendar, TrendingUp, TrendingDown, DollarSign } from 'lucide-react';
+import { ArrowLeft, FileText, Download, Loader2, Calendar, TrendingUp, TrendingDown, DollarSign, Truck, FileSpreadsheet, CheckCircle2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { formatRupiah, formatBulan } from '@/lib/format';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import {
+  fetchPilihanVendor, ambilLaporanVendor, downloadPdfLaporanVendor, downloadExcelLaporanVendor,
+  type PilihanVendor, type LaporanVendor,
+} from '@/lib/laporanVendor';
 
 interface TransaksiMasuk {
   id: string;
@@ -53,11 +57,44 @@ const Laporan = () => {
   const [dataPenggunaanKas, setDataPenggunaanKas] = useState<KasPesantrenMutasi[]>([]);
   
   const [totalMasuk, setTotalMasuk] = useState(0);
+
+  // Laporan per vendor
+  const [pilihanVendor, setPilihanVendor] = useState<PilihanVendor[]>([]);
+  const [vendorKey, setVendorKey] = useState('');
+  const [cetakVendor, setCetakVendor] = useState<'pdf' | 'excel' | null>(null);
+  const [hasilVendor, setHasilVendor] = useState<LaporanVendor | null>(null);
   const [totalKeluar, setTotalKeluar] = useState(0);
 
   useEffect(() => {
     fetchLaporan();
+    setHasilVendor(null);
   }, [selectedBulan, selectedTahun]);
+
+  useEffect(() => {
+    fetchPilihanVendor()
+      .then(list => {
+        setPilihanVendor(list);
+        if (list.length > 0) setVendorKey(`${list[0].kategori_id}|${list[0].vendor}`);
+      })
+      .catch(err => console.error('Gagal memuat daftar vendor', err));
+  }, []);
+
+  const handleCetakVendor = async (format: 'pdf' | 'excel') => {
+    const pilihan = pilihanVendor.find(v => `${v.kategori_id}|${v.vendor}` === vendorKey);
+    if (!pilihan) return;
+    setCetakVendor(format);
+    try {
+      const lap = await ambilLaporanVendor(pilihan, selectedBulan, selectedTahun);
+      setHasilVendor(lap);
+      if (format === 'pdf') await downloadPdfLaporanVendor(lap);
+      else downloadExcelLaporanVendor(lap);
+    } catch (err: any) {
+      console.error('Gagal membuat laporan vendor', err);
+      alert('Gagal membuat laporan vendor: ' + (err?.message || 'terjadi kesalahan'));
+    } finally {
+      setCetakVendor(null);
+    }
+  };
 
   const fetchLaporan = async () => {
     setLoading(true);
@@ -535,6 +572,64 @@ const Laporan = () => {
             </div>
             {loading && <Loader2 className="h-5 w-5 text-khzm-green animate-spin mb-2" />}
           </div>
+        </div>
+
+        {/* Laporan per Vendor */}
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 mb-8">
+          <div className="flex items-center mb-1">
+            <Truck className="h-5 w-5 text-khzm-green mr-2" />
+            <h3 className="font-bold text-gray-900">Laporan per Vendor</h3>
+          </div>
+          <p className="text-sm text-gray-500 mb-4">
+            Daftar semua santri di vendor terpilih: yang lunas diberi centang, yang belum lunas disertai jumlah tunggakan dan bulannya.
+            Tunggakan dihitung dari Juli 2026 s.d. {formatBulan(selectedBulan)} {selectedTahun}.
+          </p>
+          {pilihanVendor.length === 0 ? (
+            <p className="text-sm text-gray-500">Belum ada kategori pembayaran yang memakai vendor. Atur di menu Master Kategori.</p>
+          ) : (
+            <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+              <div className="flex-1 min-w-0">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Vendor</label>
+                <select
+                  value={vendorKey}
+                  onChange={e => { setVendorKey(e.target.value); setHasilVendor(null); }}
+                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-khzm-green"
+                >
+                  {pilihanVendor.map(v => (
+                    <option key={`${v.kategori_id}|${v.vendor}`} value={`${v.kategori_id}|${v.vendor}`}>
+                      {v.vendor} — {v.kategori_nama}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex gap-3">
+                <button
+                  onClick={() => handleCetakVendor('pdf')}
+                  disabled={cetakVendor !== null || !vendorKey}
+                  className="flex-1 sm:flex-none flex items-center justify-center px-4 py-2 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition-colors disabled:opacity-50"
+                >
+                  {cetakVendor === 'pdf' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <FileText className="h-4 w-4 mr-2" />}
+                  Cetak PDF
+                </button>
+                <button
+                  onClick={() => handleCetakVendor('excel')}
+                  disabled={cetakVendor !== null || !vendorKey}
+                  className="flex-1 sm:flex-none flex items-center justify-center px-4 py-2 bg-green-600 text-white rounded-lg font-medium hover:bg-green-700 transition-colors disabled:opacity-50"
+                >
+                  {cetakVendor === 'excel' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <FileSpreadsheet className="h-4 w-4 mr-2" />}
+                  Excel
+                </button>
+              </div>
+            </div>
+          )}
+          {hasilVendor && (
+            <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm bg-slate-50 rounded-lg px-4 py-3">
+              <span><span className="text-gray-500">Santri:</span> <b>{hasilVendor.jumlahSantri}</b></span>
+              <span className="inline-flex items-center text-green-700"><CheckCircle2 className="h-4 w-4 mr-1" /> Lunas: <b className="ml-1">{hasilVendor.jumlahLunas}</b></span>
+              <span className="text-red-600">Belum lunas: <b>{hasilVendor.jumlahBelum}</b></span>
+              <span className="text-red-600">Total tunggakan: <b>Rp {hasilVendor.totalTunggakan.toLocaleString('id-ID')}</b></span>
+            </div>
+          )}
         </div>
 
         {/* Summary Cards */}
