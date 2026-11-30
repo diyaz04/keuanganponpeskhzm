@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import { gambarKop, muatLogoKop, garisBawah, KOP, PENANDATANGAN } from '@/lib/suratTunggakan';
+import { gambarKop, muatAsetSurat, gambarTandaTangan } from '@/lib/suratTunggakan';
 import { gambarCentang } from '@/lib/laporanVendor';
 import { perKomponen, formatDaftarBulan, formatRentang, type RingkasanTagihan } from '@/lib/tunggakan';
 
@@ -69,7 +69,8 @@ export async function buatPdfLaporanSantri(d: DataLaporanSantri, opts: { tanggal
   const merah: [number, number, number] = [170, 20, 20];
   const hijau: [number, number, number] = [22, 130, 60];
 
-  gambarKop(doc, await muatLogoKop());
+  const aset = await muatAsetSurat();
+  gambarKop(doc, aset.logo);
 
   // ===== Judul & identitas =====
   let y = 138;
@@ -255,22 +256,9 @@ export async function buatPdfLaporanSantri(d: DataLaporanSantri, opts: { tanggal
   }
 
   // ===== Tanda tangan =====
-  let t = ruang(doc, akhirRiwayat + 34, 105);
-  const cxKiri = 180;
-  const cxKanan = 415;
-  const tglStr = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long' }).format(tanggal);
-  doc.setFont('times', 'normal');
-  doc.setFontSize(11);
-  doc.text(`${KOP.tempat}, ${tglStr}`, cxKanan, t, { align: 'center' });
-  doc.text('Mengetahui,', cxKiri, t + 17, { align: 'center' });
-  doc.text('Dibuat oleh,', cxKanan, t + 17, { align: 'center' });
-  doc.setFont('times', 'bold');
-  doc.text(PENANDATANGAN.kiri.jabatan, cxKiri, t + 31, { align: 'center' });
-  doc.text(PENANDATANGAN.kanan.jabatan, cxKanan, t + 31, { align: 'center' });
-  doc.text(PENANDATANGAN.kiri.nama, cxKiri, t + 95, { align: 'center' });
-  garisBawah(doc, PENANDATANGAN.kiri.nama, cxKiri, t + 95);
-  doc.text(PENANDATANGAN.kanan.nama, cxKanan, t + 95, { align: 'center' });
-  garisBawah(doc, PENANDATANGAN.kanan.nama, cxKanan, t + 95);
+  // Tanda tangan Rois 'Am & Bendahara + stempel (sama seperti surat tunggakan)
+  const t = ruang(doc, akhirRiwayat + 34, 120);
+  gambarTandaTangan(doc, t, tanggal, aset, { labelKanan: 'Dibuat oleh,' });
 
   // ===== Nomor halaman =====
   const total = doc.getNumberOfPages();

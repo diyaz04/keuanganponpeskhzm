@@ -2,7 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { supabase } from '@/lib/supabase';
 import {
-  gambarKop, muatLogoKop, garisBawah, KOP, PENANDATANGAN,
+  gambarKop, garisBawah, gambarTandaTangan, muatAsetSurat,
   buatSuratTunggakanMassal, type DataSurat,
 } from '@/lib/suratTunggakan';
 import {
@@ -182,7 +182,8 @@ export async function buatPdfPengumuman(
   const R = pageW - 62;
   const W = R - L;
 
-  gambarKop(doc, await muatLogoKop());
+  const aset = await muatAsetSurat();
+  gambarKop(doc, aset.logo);
 
   let y = 138;
   doc.setFont('times', 'bold');
@@ -246,7 +247,7 @@ export async function buatPdfPengumuman(
 
   // Penutup
   y = (doc as any).lastAutoTable.finalY + 20;
-  if (y + 150 > pageH - 40) {
+  if (y + 175 > pageH - 40) {
     doc.addPage();
     y = 60;
   }
@@ -259,18 +260,8 @@ export async function buatPdfPengumuman(
   doc.text(penutup, L, y, { align: 'justify', maxWidth: W });
   y += penutup.length * 14 + 22;
 
-  const cxKiri = 180;
-  const cxKanan = 415;
-  doc.text(`${KOP.tempat}, ${tglStr}`, cxKanan, y, { align: 'center' });
-  doc.text('Mengetahui,', cxKiri, y + 17, { align: 'center' });
-  doc.text('Hormat kami,', cxKanan, y + 17, { align: 'center' });
-  doc.setFont('times', 'bold');
-  doc.text(PENANDATANGAN.kiri.jabatan, cxKiri, y + 31, { align: 'center' });
-  doc.text(PENANDATANGAN.kanan.jabatan, cxKanan, y + 31, { align: 'center' });
-  doc.text(PENANDATANGAN.kiri.nama, cxKiri, y + 95, { align: 'center' });
-  garisBawah(doc, PENANDATANGAN.kiri.nama, cxKiri, y + 95);
-  doc.text(PENANDATANGAN.kanan.nama, cxKanan, y + 95, { align: 'center' });
-  garisBawah(doc, PENANDATANGAN.kanan.nama, cxKanan, y + 95);
+  // Tanda tangan Rois 'Am & Bendahara + stempel (sama seperti surat tunggakan)
+  gambarTandaTangan(doc, y, tanggal, aset);
 
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {

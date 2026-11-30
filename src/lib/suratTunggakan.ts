@@ -34,14 +34,15 @@ export interface DataSurat {
   nomorUrut?: number;
 }
 
-interface AsetSurat {
+export interface AsetSurat {
   logo: string;
   ttdRois: string;
   ttdBendahara: string;
   stempel: string;
 }
 
-async function muatAsetSurat(): Promise<AsetSurat> {
+/** Muat logo, tanda tangan Rois 'Am & Bendahara, dan stempel (data URL). */
+export async function muatAsetSurat(): Promise<AsetSurat> {
   const [logo, ttdRois, ttdBendahara, stempel] = await Promise.all([
     keDataUrl(logoUrl),
     TAMPILKAN_TTD ? keDataUrl(ttdRoisUrl) : Promise.resolve(''),
@@ -412,15 +413,31 @@ function gambarSurat(doc: jsPDF, data: DataSurat, aset: AsetSurat | null, opts: 
     doc.addPage();
     d = 60;
   }
+  return gambarTandaTangan(doc, d, tanggal, aset);
+}
+
+/**
+ * Blok tanda tangan resmi (halaman A4, satuan pt): tempat & tanggal,
+ * "Mengetahui," Rois 'Am (kiri) dan Bendahara (kanan) beserta gambar
+ * tanda tangan & stempel. d = baris tempat/tanggal. Mengembalikan y akhir.
+ */
+export function gambarTandaTangan(
+  doc: jsPDF,
+  d: number,
+  tanggal: Date,
+  aset: AsetSurat | null,
+  opts: { labelKanan?: string } = {}
+): number {
   const cxKiri = 180;
   const cxKanan = 415;
   const tglStr = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long' }).format(tanggal);
 
+  doc.setTextColor(0, 0, 0);
   doc.setFont('times', 'normal');
   doc.setFontSize(11);
   doc.text(`${KOP.tempat}, ${tglStr}`, cxKanan, d, { align: 'center' });
   doc.text('Mengetahui,', cxKiri, d + 17, { align: 'center' });
-  doc.text('Hormat kami,', cxKanan, d + 17, { align: 'center' });
+  doc.text(opts.labelKanan ?? 'Hormat kami,', cxKanan, d + 17, { align: 'center' });
   doc.setFont('times', 'bold');
   doc.text(PENANDATANGAN.kiri.jabatan, cxKiri, d + 31, { align: 'center' });
   doc.text(PENANDATANGAN.kanan.jabatan, cxKanan, d + 31, { align: 'center' });
@@ -438,6 +455,29 @@ function gambarSurat(doc: jsPDF, data: DataSurat, aset: AsetSurat | null, opts: 
   doc.text(PENANDATANGAN.kanan.nama, cxKanan, d + 107, { align: 'center' });
   garisBawah(doc, PENANDATANGAN.kanan.nama, cxKanan, d + 107);
   return d + TINGGI_TTD;
+}
+
+/**
+ * Tanda tangan Bendahara + stempel untuk dokumen kecil (satuan mm), mis. kwitansi.
+ * cx = titik tengah kolom penerima; yLabel = baris "Bendahara Pesantren".
+ */
+export function gambarTtdBendaharaMm(doc: jsPDF, cx: number, yLabel: number, aset: AsetSurat | null, font = 'times') {
+  // skala dari tata letak surat (pt) ke mm
+  const mm = 25.4 / 72;
+  if (TAMPILKAN_TTD && aset) {
+    doc.addImage(aset.stempel, 'PNG', cx - 89 * mm, yLabel + 6.7 * mm, 65.2 * mm, 64.9 * mm, 'stempel', 'FAST');
+    doc.addImage(aset.ttdBendahara, 'PNG', cx - 43.7 * mm, yLabel + 16.5 * mm, 119.1 * mm, 44.3 * mm, 'ttd-bendahara', 'FAST');
+  }
+  const yNama = yLabel + 76 * mm;
+  doc.setFont(font, 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(0, 0, 0);
+  doc.text(PENANDATANGAN.kanan.nama, cx, yNama, { align: 'center' });
+  const w = doc.getTextWidth(PENANDATANGAN.kanan.nama);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.25);
+  doc.line(cx - w / 2, yNama + 0.6, cx + w / 2, yNama + 0.6);
+  return yNama;
 }
 
 /** Gambar surat; pakai mode padat bila mode normal tidak muat satu halaman. */

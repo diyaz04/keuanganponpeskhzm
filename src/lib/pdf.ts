@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import { formatRupiah, formatBulan } from './format';
 import logoUrl from '../assets/logo.png';
+import { KOP, muatAsetSurat, gambarTtdBendaharaMm } from './suratTunggakan';
 
 interface TransaksiRiwayat {
   id: string;
@@ -176,27 +177,41 @@ export const cetakKwitansi = async (trxData: TransaksiRiwayat | TransaksiRiwayat
   const formatter = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long' });
   const tglStr = formatter.format(new Date(trx.tanggal_transaksi));
   
-  doc.text(`Sukamenak, ${tglStr}`, pageWidth - 55, footerY - 5, { align: 'center' });
-  
-  doc.text('Penyetor / Santri', 55, footerY, { align: 'center' });
-  doc.text('Penerima / Bendahara', pageWidth - 55, footerY, { align: 'center' });
+  const cxKanan = pageWidth - 55;
+  doc.setTextColor(20, 20, 20);
+  doc.text(`${KOP.tempat}, ${tglStr}`, cxKanan, footerY - 5, { align: 'center' });
 
-  // Garis nama
+  doc.text('Penyetor / Wali Santri', 55, footerY, { align: 'center' });
+  doc.text('Penerima,', cxKanan, footerY, { align: 'center' });
+  doc.setFont('helvetica', 'bold');
+  doc.text('Bendahara Pesantren', cxKanan, footerY + 5, { align: 'center' });
+
+  // Tanda tangan Bendahara + stempel (sama seperti surat tunggakan)
+  let aset = null;
+  try {
+    aset = await muatAsetSurat();
+  } catch (e) {
+    console.warn('Gagal memuat tanda tangan/stempel kwitansi', e);
+  }
+  const yNama = gambarTtdBendaharaMm(doc, cxKanan, footerY + 5, aset, 'helvetica');
+
+  // Penyetor: garis & nama sejajar dengan nama bendahara
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
   doc.setDrawColor(150, 150, 150);
   doc.setLineWidth(0.5);
-  
-  doc.line(30, footerY + 25, 80, footerY + 25);
-  doc.text(`( ${trx.santri?.nama || '...'} )`, 55, footerY + 30, { align: 'center' });
-  
-  doc.line(pageWidth - 80, footerY + 25, pageWidth - 30, footerY + 25);
-  doc.setFont('helvetica', 'bold');
-  doc.text(`${trx.user_roles?.nama_lengkap || 'Bendahara'}`, pageWidth - 55, footerY + 30, { align: 'center' });
+  doc.line(30, yNama - 5, 80, yNama - 5);
+  doc.text(`( ${trx.santri?.nama || '...'} )`, 55, yNama, { align: 'center' });
 
   // Small note
   doc.setFont('helvetica', 'italic');
   doc.setFontSize(8);
   doc.setTextColor(150, 150, 150);
-  doc.text('Kwitansi ini adalah bukti pembayaran yang sah. Harap disimpan dengan baik.', pageWidth / 2, 140, { align: 'center' });
+  const petugas = trx.user_roles?.nama_lengkap;
+  doc.text(
+    `Kwitansi ini adalah bukti pembayaran yang sah. Harap disimpan dengan baik.${petugas ? ` • Dicatat oleh: ${petugas}` : ''}`,
+    pageWidth / 2, 142, { align: 'center' }
+  );
 
   // Save / Trigger Download
   doc.save(`Kwitansi_${trx.santri?.nama || 'Santri'}_${trx.tanggal_transaksi}.pdf`);
