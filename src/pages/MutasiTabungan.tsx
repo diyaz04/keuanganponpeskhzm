@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { Wallet, Search, ArrowDownCircle, ArrowUpCircle, Loader2, CheckCircle2, Download, FileSpreadsheet } from 'lucide-react';
+import { Wallet, Search, ArrowDownCircle, ArrowUpCircle, Loader2, CheckCircle2, Download, FileSpreadsheet, Trash2 } from 'lucide-react';
+import { hitungSaldo, hitungUlangSaldoBerjalan, hapusMutasiTabungan } from '@/lib/tabungan';
 import { formatRupiah, parseRupiah } from '@/lib/format';
 import { exportTabunganSantri, exportTabunganSemua } from '@/lib/exportTabungan';
 
@@ -22,7 +23,9 @@ interface MutasiHistory {
 }
 
 const MutasiTabungan = () => {
-  const { user } = useAuth();
+  const { user, role } = useAuth();
+  const isAdmin = role === 'admin';
+  const [menghapusId, setMenghapusId] = useState<string | null>(null);
   const [exporting, setExporting] = useState<'santri' | 'semua' | null>(null);
   
   const [santriList, setSantriList] = useState<Santri[]>([]);
@@ -82,8 +85,8 @@ const MutasiTabungan = () => {
       
     if (hist) {
       setHistoryList(hist as any);
-      // Saldo terakhir ada di index 0 (karena DESC)
-      setLastBalance(hist.length > 0 ? Number(hist[0].saldo_berjalan) : 0);
+      // Saldo = total setor − total tarik (tidak bergantung pada saldo_berjalan)
+      setLastBalance(hitungSaldo(hist as any));
     } else {
       setHistoryList([]);
       setLastBalance(0);
@@ -140,6 +143,22 @@ const MutasiTabungan = () => {
     }
   };
 
+  const handleHapusMutasi = async (hist: MutasiHistory) => {
+    if (!selectedSantri) return;
+    const teks = `${hist.tipe === 'setor' ? 'SETOR' : 'TARIK'} Rp ${Number(hist.nominal).toLocaleString('id-ID')} tanggal ${hist.tanggal_transaksi}`;
+    if (!window.confirm(`Hapus mutasi ${teks} milik ${selectedSantri.nama}?\n\nGunakan hanya untuk membatalkan salah input. Saldo akan dihitung ulang. Penghapusan tercatat di Audit Log.`)) return;
+    setMenghapusId(hist.id);
+    try {
+      await hapusMutasiTabungan(hist.id, selectedSantri.id);
+      await fetchSantriData(selectedSantri.id);
+      fetchGlobalTotal();
+    } catch (err: any) {
+      alert('Gagal menghapus mutasi: ' + (err?.message || 'terjadi kesalahan'));
+    } finally {
+      setMenghapusId(null);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !selectedSantri) return;
@@ -182,6 +201,8 @@ const MutasiTabungan = () => {
       setFormData(prev => ({ ...prev, nominal_text: '0', keterangan: '' }));
       fetchSantriData(selectedSantri.id);
       fetchGlobalTotal(); // update global dashboard
+      // rapikan saldo_berjalan bila mutasi ini bertanggal mundur (tidak fatal jika gagal)
+      hitungUlangSaldoBerjalan(selectedSantri.id).then(() => fetchSantriData(selectedSantri.id));
       
     } catch (error: any) {
       console.error('Error saving mutasi:', error);
@@ -425,6 +446,7 @@ const MutasiTabungan = () => {
                           <th className="p-3 font-semibold text-gray-700 text-sm">Keterangan</th>
                           <th className="p-3 font-semibold text-gray-700 text-sm text-right">Mutasi</th>
                           <th className="p-3 font-semibold text-gray-700 text-sm text-right">Saldo</th>
+                          {isAdmin && <th className="p-3 w-10"></th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
@@ -447,6 +469,18 @@ const MutasiTabungan = () => {
                             <td className="p-3 font-bold text-gray-900 text-sm text-right whitespace-nowrap">
                               Rp {hist.saldo_berjalan.toLocaleString('id-ID')}
                             </td>
+                            {isAdmin && (
+                              <td className="p-3 text-right">
+                                <button
+                                  onClick={() => handleHapusMutasi(hist)}
+                                  disabled={menghapusId !== null}
+                                  className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                                  title="Hapus mutasi yang salah input"
+                                >
+                                  {menghapusId === hist.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>

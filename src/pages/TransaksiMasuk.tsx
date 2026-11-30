@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { ArrowLeft, Wallet, Receipt, Users, Search, Filter, Loader2, CheckCircle2, Image as ImageIcon, Edit2, X, AlertTriangle, Printer, Plus, Trash2, ShoppingBag } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { ambilSaldoTabungan } from '@/lib/tabungan';
 import { formatRupiah, parseRupiah, formatBulan } from '@/lib/format';
 import { cetakKwitansi } from '@/lib/pdf';
 
@@ -227,6 +228,7 @@ const TransaksiMasuk = () => {
   };
 
   const handleAddSemuaRutin = () => {
+    // Semua tagihan rutin + setoran tabungan wajib (Rp 30.000) ikut otomatis
     const rutinCategories = kategoriList.filter(k => k.tipe === 'rutin' || k.id === 'TABUNGAN_VIRTUAL');
     if (rutinCategories.length === 0) return alert('Tidak ada kategori tagihan yang aktif.');
 
@@ -386,13 +388,7 @@ const TransaksiMasuk = () => {
       // Insert ke database untuk tabungan
       if (tabunganPayloads.length > 0) {
         for (const tb of tabunganPayloads) {
-          const { data: tbHist } = await supabase.from('tabungan_mutasi')
-            .select('saldo_berjalan')
-            .eq('santri_id', tb.santri_id)
-            .order('created_at', { ascending: false })
-            .limit(1);
-          
-          const currentSaldo = tbHist && tbHist.length > 0 ? tbHist[0].saldo_berjalan : 0;
+          const currentSaldo = await ambilSaldoTabungan(tb.santri_id);
           
           const { error: insertError } = await supabase.from('tabungan_mutasi').insert([{
              santri_id: tb.santri_id,

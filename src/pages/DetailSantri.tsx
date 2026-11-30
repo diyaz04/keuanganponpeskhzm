@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, User, MapPin, Calendar, BookOpen, Clock, Activity, Download, Wallet, AlertTriangle, CheckCircle2, Receipt, FileDown, Loader2, Truck, FileText, FileSpreadsheet, ChevronDown } from 'lucide-react';
 import { exportTabunganSantri } from '@/lib/exportTabungan';
+import { hitungSaldo } from '@/lib/tabungan';
 import { hitungTagihan, fetchKategoriRutin, TAGIHAN_MULAI, type KategoriRutin } from '@/lib/tunggakan';
 import { formatBulan } from '@/lib/format';
 import { downloadSuratTunggakan } from '@/lib/suratTunggakan';
@@ -104,7 +105,8 @@ const DetailSantri = () => {
           user_roles!tabungan_mutasi_input_by_fkey(nama_lengkap)
         `)
         .eq('santri_id', id)
-        .order('tanggal_transaksi', { ascending: false });
+        .order('tanggal_transaksi', { ascending: false })
+        .order('created_at', { ascending: false });
         
       if (!errTabungan) setTabungan(dataTabungan as any);
 
@@ -181,7 +183,8 @@ const DetailSantri = () => {
 
   if (!santri) return null;
 
-  const saldoTerakhir = tabungan.length > 0 ? tabungan[0].saldo_berjalan : 0;
+  // Saldo = total setor − total tarik (tidak bergantung pada urutan / kolom saldo_berjalan)
+  const saldoTerakhir = hitungSaldo(tabungan);
 
   const handleExportLaporan = async (format: 'pdf' | 'excel') => {
     setMenuExport(false);
