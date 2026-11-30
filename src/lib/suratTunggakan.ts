@@ -30,6 +30,25 @@ export interface DataSurat {
   ringkasan: RingkasanTagihan;
   saldoTabungan: number;
   tanggal?: Date;
+  /** Nomor urut surat (untuk generate massal): 001, 002, ... Jika kosong pakai kode santri. */
+  nomorUrut?: number;
+}
+
+interface AsetSurat {
+  logo: string;
+  ttdRois: string;
+  ttdBendahara: string;
+  stempel: string;
+}
+
+async function muatAsetSurat(): Promise<AsetSurat> {
+  const [logo, ttdRois, ttdBendahara, stempel] = await Promise.all([
+    keDataUrl(logoUrl),
+    TAMPILKAN_TTD ? keDataUrl(ttdRoisUrl) : Promise.resolve(''),
+    TAMPILKAN_TTD ? keDataUrl(ttdBendaharaUrl) : Promise.resolve(''),
+    TAMPILKAN_TTD ? keDataUrl(stempelUrl) : Promise.resolve(''),
+  ]);
+  return { logo, ttdRois, ttdBendahara, stempel };
 }
 
 const ROMAWI = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -123,14 +142,15 @@ function tulisParagraf(
 }
 
 /** Kop surat resmi pesantren (logo, nama, izin, alamat, garis ganda). Tinggi kop sampai y=109pt. */
-export function gambarKop(doc: jsPDF, logoDataUrl: string) {
+export function gambarKop(doc: jsPDF, logoDataUrl: string | null) {
   const pageW = doc.internal.pageSize.getWidth();
   const L = 62;
   const R = pageW - 62;
   const pusatKop = 333;
   doc.setTextColor(0, 0, 0);
   doc.setDrawColor(0, 0, 0);
-  doc.addImage(logoDataUrl, 'PNG', L, 40, 59.5, 59.5, undefined, 'FAST');
+  // alias tetap -> gambar hanya disisipkan sekali walau dipakai di banyak halaman
+  if (logoDataUrl) doc.addImage(logoDataUrl, 'PNG', L, 40, 59.5, 59.5, 'kop-logo', 'FAST');
   doc.setFont('times', 'normal');
   doc.setFontSize(12);
   doc.text(KOP.lembaga, pusatKop, 55, { align: 'center' });
@@ -169,26 +189,32 @@ function gabungDan(list: string[]) {
   return `${list.slice(0, -1).join(', ')} dan ${list[list.length - 1]}`;
 }
 
-export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
+/** Jarak-jarak tata letak; mode padat dipakai bila surat tidak muat satu halaman. */
+const JARAK = {
+  normal: { meta: 14, setelahMeta: 8, kepada: 15, baris: 14, salam: 24, setelahSalam: 21, paragraf: 14.5, sebelumId: 6, sebelumTabel: 7, tabelAtas: 8, pad: 6, fontNama: 11, barisSub: 10.5, setelahTabel: 18, judulInfo: 9, setelahInfo: 20, sebelumSalam2: 6, ttd: 22 },
+  padat: { meta: 12.5, setelahMeta: 4, kepada: 13, baris: 12.5, salam: 16, setelahSalam: 16, paragraf: 13.2, sebelumId: 3, sebelumTabel: 4, tabelAtas: 6, pad: 4, fontNama: 10.5, barisSub: 9.5, setelahTabel: 12, judulInfo: 7, setelahInfo: 12, sebelumSalam2: 4, ttd: 16 },
+};
+const TINGGI_TTD = 115;
+
+/**
+ * Gambar satu surat tunggakan pada halaman aktif dokumen.
+ * Mengembalikan posisi y akhir yang dibutuhkan (untuk mengukur muat/tidaknya).
+ * Jika opts.ukur = true, gambar tidak disisipkan dan tanda tangan tidak digambar.
+ */
+function gambarSurat(doc: jsPDF, data: DataSurat, aset: AsetSurat | null, opts: { padat?: boolean; ukur?: boolean } = {}): number {
+  const J = opts.padat ? JARAK.padat : JARAK.normal;
   const tanggal = data.tanggal ?? new Date();
-  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const L = 62;
   const R = pageW - 62;
   const W = R - L;
 
-  const [logo, ttdRois, ttdBendahara, stempel] = await Promise.all([
-    keDataUrl(logoUrl),
-    TAMPILKAN_TTD ? keDataUrl(ttdRoisUrl) : Promise.resolve(''),
-    TAMPILKAN_TTD ? keDataUrl(ttdBendaharaUrl) : Promise.resolve(''),
-    TAMPILKAN_TTD ? keDataUrl(stempelUrl) : Promise.resolve(''),
-  ]);
-
-  gambarKop(doc, logo);
+  gambarKop(doc, aset ? aset.logo : null);
 
   // ===== Nomor / Perihal =====
-  const nomor = `${data.kode}/${KOP.kodeSurat}/${ROMAWI[tanggal.getMonth()]}/${tanggal.getFullYear()}`;
+  const noDepan = data.nomorUrut ? String(data.nomorUrut).padStart(3, '0') : data.kode;
+  const nomor = `${noDepan}/${KOP.kodeSurat}/${ROMAWI[tanggal.getMonth()]}/${tanggal.getFullYear()}`;
   doc.setFontSize(11);
   const meta: [string, string, boolean][] = [
     ['Nomor', nomor, false],
@@ -202,24 +228,24 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
     doc.text(':', 125, y);
     doc.setFont('times', bold ? 'bold' : 'normal');
     doc.text(val, 136, y);
-    y += 14;
+    y += J.meta;
   }
 
   // ===== Tujuan =====
-  y += 8;
+  y += J.setelahMeta;
   doc.setFont('times', 'normal');
   doc.text('Kepada Yth.', L, y);
-  y += 15;
+  y += J.kepada;
   doc.setFont('times', 'bold');
   doc.splitTextToSize(`Bapak/Ibu Wali Santri dari Ananda ${data.nama}`, W).forEach((t: string) => {
     doc.text(t, L, y);
-    y += 14;
+    y += J.baris;
   });
   doc.setFont('times', 'normal');
   doc.text('di tempat', L, y);
 
   // ===== Salam =====
-  y += 24;
+  y += J.salam;
   doc.setFont('times', 'bolditalic');
   const salam = "Assalamu'alaikum warahmatullahi wabarakatuh,";
   doc.text(salam, pageW / 2, y, { align: 'center' });
@@ -228,7 +254,7 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
   // ===== Pembuka =====
   const komponen = perKomponen(data.ringkasan.baris).filter(k => k.kurang > 0);
   const rentang = formatRentang(data.ringkasan.baris);
-  y += 21;
+  y += J.setelahSalam;
   y = tulisParagraf(
     doc,
     [
@@ -239,11 +265,11 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
       { t: gabungDan(komponen.map(k => namaKalimat(k.nama))), b: true },
       { t: ` untuk periode ${rentang.teks} (${rentang.jumlahBulan} bulan).` },
     ],
-    L, y, W, 11, 14.5
+    L, y, W, 11, J.paragraf
   );
 
   // ===== Identitas santri =====
-  y += 6;
+  y += J.sebelumId;
   const identitas: [string, string, boolean][] = [
     ['Nama Santri', data.nama, true],
     ['Kelas', data.kelas || '-', false],
@@ -254,11 +280,11 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
     doc.text(':', 147, y);
     doc.setFont('times', bold ? 'bold' : 'normal');
     doc.text(val, 159, y);
-    y += 14;
+    y += J.baris;
   }
 
   // ===== Tabel rincian =====
-  y += 7;
+  y += J.sebelumTabel;
   doc.setFont('times', 'bold');
   doc.text('Rincian Tunggakan', L, y);
 
@@ -267,14 +293,14 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
     `Belum lunas: ${formatDaftarBulan(k.bulanKurang)}`,
   ];
   const lebarKomponen = 160;
-  const pad = 6;
+  const pad = J.pad;
 
   const totalTagihan = komponen.reduce((s, k) => s + k.tagihan, 0);
   const totalDibayar = komponen.reduce((s, k) => s + k.dibayar, 0);
   const totalKurang = komponen.reduce((s, k) => s + k.kurang, 0);
 
   autoTable(doc, {
-    startY: y + 8,
+    startY: y + J.tabelAtas,
     margin: { left: L, right: pageW - R },
     theme: 'grid',
     head: [['Komponen', 'Tagihan', 'Sudah Dibayar', 'Tunggakan']],
@@ -283,7 +309,7 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
     showFoot: 'lastPage',
     styles: {
       font: 'times',
-      fontSize: 11,
+      fontSize: J.fontNama,
       textColor: [0, 0, 0],
       lineColor: [110, 110, 110],
       lineWidth: 0.6,
@@ -309,7 +335,7 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
       doc.setFont('times', 'normal');
       doc.setFontSize(9);
       const sub = subBaris(k).flatMap(s => doc.splitTextToSize(s, lebarKomponen - pad * 2) as string[]);
-      h.cell.styles.minCellHeight = pad * 2 + 13 + sub.length * 10.5;
+      h.cell.styles.minCellHeight = pad * 2 + J.fontNama + 2 + sub.length * J.barisSub;
       (h.cell as any).__sub = sub;
       h.cell.text = [];
     },
@@ -321,26 +347,26 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
       let ty = h.cell.y + pad + 9;
       doc.setTextColor(0, 0, 0);
       doc.setFont('times', 'normal');
-      doc.setFontSize(11);
+      doc.setFontSize(J.fontNama);
       doc.text(k.nama, tx, ty);
       doc.setFontSize(9);
-      ty += 12;
+      ty += J.fontNama + 1;
       sub.forEach((s, i) => {
         if (i > 0 && s.startsWith('Belum lunas')) doc.setTextColor(170, 20, 20);
         doc.text(s, tx, ty);
-        ty += 10.5;
+        ty += J.barisSub;
       });
       doc.setTextColor(0, 0, 0);
     },
   });
 
-  y = (doc as any).lastAutoTable.finalY + 18;
+  y = (doc as any).lastAutoTable.finalY + J.setelahTabel;
 
   // ===== Info tabungan =====
   doc.setFont('times', 'bold');
   doc.setFontSize(11);
   doc.text('Informasi Saldo Tabungan / Simpanan Santri', L, y);
-  y += 9;
+  y += J.judulInfo;
   const boxTop = y;
   const segInfo: Seg[] = [
     { t: 'Saldo tabungan/simpanan Ananda saat ini sebesar ' },
@@ -352,14 +378,14 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
     { t: ' untuk pembayaran tunggakan.' },
   ];
   // ukur dulu tinggi teks, gambar kotak berlatar, baru tulis teksnya
-  const boxH = tulisParagraf(doc, segInfo, L + 8, boxTop + 15, W - 16, 11, 14.5, false) - boxTop - 4;
+  const boxH = tulisParagraf(doc, segInfo, L + 8, boxTop + 15, W - 16, 11, J.paragraf, false) - boxTop - 4;
   doc.setFillColor(246, 246, 246);
   doc.setDrawColor(130, 130, 130);
   doc.setLineWidth(0.6);
   doc.rect(L, boxTop, W, boxH, 'FD');
   doc.setDrawColor(0, 0, 0);
-  tulisParagraf(doc, segInfo, L + 8, boxTop + 15, W - 16, 11, 14.5);
-  y = boxTop + boxH + 20;
+  tulisParagraf(doc, segInfo, L + 8, boxTop + 15, W - 16, 11, J.paragraf);
+  y = boxTop + boxH + J.setelahInfo;
 
   // ===== Penutup =====
   y = tulisParagraf(
@@ -370,18 +396,19 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
           'Kami mohon kesediaan Bapak/Ibu untuk dapat segera menyelesaikan tunggakan tersebut melalui bendahara pesantren. Apabila pembayaran telah dilakukan, mohon surat ini diabaikan dan konfirmasi kepada bendahara. Demikian surat pemberitahuan ini kami sampaikan. Atas perhatian dan kerja samanya, kami ucapkan terima kasih jazakumullahu khairan katsira.',
       },
     ],
-    L, y, W, 11, 14.5
+    L, y, W, 11, J.paragraf
   );
 
-  y += 6;
+  y += J.sebelumSalam2;
   doc.setFont('times', 'bolditalic');
   const salamPenutup = "Wassalamu'alaikum warahmatullahi wabarakatuh.";
   doc.text(salamPenutup, pageW / 2, y, { align: 'center' });
   garisBawah(doc, salamPenutup, pageW / 2, y);
 
   // ===== Tanda tangan =====
-  let d = y + 22; // baris tempat & tanggal
-  if (d + 115 > pageH - 20) {
+  let d = y + J.ttd; // baris tempat & tanggal
+  if (opts.ukur) return d + TINGGI_TTD;
+  if (d + TINGGI_TTD > pageH - 20) {
     doc.addPage();
     d = 60;
   }
@@ -398,10 +425,11 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
   doc.text(PENANDATANGAN.kiri.jabatan, cxKiri, d + 31, { align: 'center' });
   doc.text(PENANDATANGAN.kanan.jabatan, cxKanan, d + 31, { align: 'center' });
 
-  if (TAMPILKAN_TTD) {
-    doc.addImage(ttdRois, 'PNG', 148.9, d + 38, 62.3, 55.3, undefined, 'FAST');
-    doc.addImage(ttdBendahara, 'PNG', 371.3, d + 47.5, 119.1, 44.3, undefined, 'FAST');
-    doc.addImage(stempel, 'PNG', 326, d + 37.7, 65.2, 64.9, undefined, 'FAST');
+  if (TAMPILKAN_TTD && aset) {
+    const { ttdRois, ttdBendahara, stempel } = aset;
+    doc.addImage(ttdRois, 'PNG', 148.9, d + 38, 62.3, 55.3, 'ttd-rois', 'FAST');
+    doc.addImage(ttdBendahara, 'PNG', 371.3, d + 47.5, 119.1, 44.3, 'ttd-bendahara', 'FAST');
+    doc.addImage(stempel, 'PNG', 326, d + 37.7, 65.2, 64.9, 'stempel', 'FAST');
   }
 
   doc.setFont('times', 'bold');
@@ -409,7 +437,42 @@ export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
   garisBawah(doc, PENANDATANGAN.kiri.nama, cxKiri, d + 107);
   doc.text(PENANDATANGAN.kanan.nama, cxKanan, d + 107, { align: 'center' });
   garisBawah(doc, PENANDATANGAN.kanan.nama, cxKanan, d + 107);
+  return d + TINGGI_TTD;
+}
 
+/** Gambar surat; pakai mode padat bila mode normal tidak muat satu halaman. */
+function gambarSuratMuat(doc: jsPDF, data: DataSurat, aset: AsetSurat) {
+  const ukur = new jsPDF({ unit: 'pt', format: 'a4' });
+  const batas = doc.internal.pageSize.getHeight() - 20;
+  const padat = gambarSurat(ukur, data, null, { ukur: true }) > batas;
+  gambarSurat(doc, data, aset, { padat });
+}
+
+export async function buatSuratTunggakan(data: DataSurat): Promise<jsPDF> {
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  gambarSuratMuat(doc, data, await muatAsetSurat());
+  return doc;
+}
+
+/**
+ * Satu PDF berisi banyak surat (satu surat per halaman baru), nomor urut 001, 002, ...
+ * onProgress dipanggil berkala agar UI bisa menampilkan kemajuan.
+ */
+export async function buatSuratTunggakanMassal(
+  list: DataSurat[],
+  onProgress?: (selesai: number, total: number) => void
+): Promise<jsPDF> {
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const aset = await muatAsetSurat();
+  for (let i = 0; i < list.length; i++) {
+    if (i > 0) doc.addPage();
+    gambarSuratMuat(doc, { ...list[i], nomorUrut: list[i].nomorUrut ?? i + 1 }, aset);
+    if (i % 10 === 9) {
+      onProgress?.(i + 1, list.length);
+      await new Promise(r => setTimeout(r, 0)); // beri jeda agar browser tidak membeku
+    }
+  }
+  onProgress?.(list.length, list.length);
   return doc;
 }
 

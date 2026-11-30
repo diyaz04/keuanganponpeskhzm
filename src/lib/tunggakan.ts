@@ -211,18 +211,47 @@ export function perKomponen(baris: BarisTagihan[]): RingkasanKomponen[] {
 }
 
 /**
- * Format daftar bulan, tahun hanya ditulis di akhir tiap kelompok tahun.
- * Contoh: "Juli, Agustus, November 2026" / "Desember 2026, Januari 2027".
+ * Format daftar bulan (urut terlama -> terbaru); tahun hanya ditulis di akhir tiap kelompok tahun.
+ * 3+ bulan berturut-turut (yang belum dibayar sama sekali) diringkas jadi rentang.
+ * Contoh: "Juli, Agustus, November 2026" / "Desember 2026, Januari 2027" /
+ *         "Juli s.d. November 2026" / "Agustus, September (sebagian), Oktober, November 2026".
  */
 export function formatDaftarBulan(list: { bulan: number; tahun: number; sebagian?: boolean }[]): string {
-  const parts: string[] = [];
-  list.forEach((b, i) => {
-    let s = NAMA_BULAN[b.bulan - 1] + (b.sebagian ? ' (sebagian)' : '');
-    const next = list[i + 1];
-    if (!next || next.tahun !== b.tahun) s += ` ${b.tahun}`;
-    parts.push(s);
-  });
-  return parts.join(', ');
+  const idx = (b: { bulan: number; tahun: number }) => b.tahun * 12 + b.bulan - 1;
+  type Bln = { bulan: number; tahun: number; sebagian?: boolean };
+
+  // 1. Kelompokkan bulan berturut-turut yang tidak "sebagian"
+  const runs: { awal: Bln; akhir: Bln; sebagian: boolean }[] = [];
+  for (const b of list) {
+    const last = runs[runs.length - 1];
+    if (last && !b.sebagian && !last.sebagian && idx(b) === idx(last.akhir) + 1) last.akhir = b;
+    else runs.push({ awal: b, akhir: b, sebagian: !!b.sebagian });
+  }
+
+  // 2. Rentang 3+ bulan tetap jadi satu item; sisanya dipecah per bulan
+  type Item = { awal: Bln; akhir: Bln; rentang: boolean; sebagian: boolean };
+  const items: Item[] = [];
+  for (const r of runs) {
+    const n = idx(r.akhir) - idx(r.awal) + 1;
+    if (n >= 3) items.push({ awal: r.awal, akhir: r.akhir, rentang: true, sebagian: false });
+    else
+      for (let i = 0; i < n; i++) {
+        const k = idx(r.awal) + i;
+        const b = { bulan: (k % 12) + 1, tahun: Math.floor(k / 12) };
+        items.push({ awal: b, akhir: b, rentang: false, sebagian: r.sebagian });
+      }
+  }
+
+  // 3. Tulis; tahun ditulis bila item berikutnya beda tahun / item terakhir
+  return items
+    .map((it, i) => {
+      const next = items[i + 1];
+      const tahunAkhir = !next || next.awal.tahun !== it.akhir.tahun ? ` ${it.akhir.tahun}` : '';
+      if (!it.rentang) return NAMA_BULAN[it.awal.bulan - 1] + (it.sebagian ? ' (sebagian)' : '') + tahunAkhir;
+      const awal = NAMA_BULAN[it.awal.bulan - 1] + (it.awal.tahun !== it.akhir.tahun ? ` ${it.awal.tahun}` : '');
+      return `${awal} s.d. ${NAMA_BULAN[it.akhir.bulan - 1]}${tahunAkhir}`;
+    })
+    .join(', ');
 }
 
 /** Rentang periode tagihan, mis. "Juli s.d. November 2026" (urut terbaru dulu pada input). */

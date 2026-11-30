@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { Users, Wallet, LogOut, TrendingUp, Archive, FileText, ShoppingCart, Loader2, AlertCircle, Settings, ShieldAlert, Trash2, Rocket } from 'lucide-react';
+import { Users, Wallet, LogOut, TrendingUp, Archive, FileText, ShoppingCart, Loader2, AlertCircle, Settings, ShieldAlert, Trash2, Rocket, FileStack, Megaphone } from 'lucide-react';
+import { ambilTunggakanMassal, downloadSuratMassal, downloadPengumuman } from '@/lib/tunggakanMassal';
 import { useNavigate } from 'react-router-dom';
 import { formatBulan } from '@/lib/format';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -57,6 +58,46 @@ const Dashboard = () => {
   const [chartData, setChartData] = useState<ChartData[]>([]);
   const [daftarTunggakan, setDaftarTunggakan] = useState<TunggakanSantri[]>([]);
   const [loadingTunggakan, setLoadingTunggakan] = useState(false);
+
+  // Generate massal surat tunggakan & pengumuman
+  const [kelasList, setKelasList] = useState<{ id: string; nama: string }[]>([]);
+  const [kelasMassal, setKelasMassal] = useState<string>('semua');
+  const [prosesMassal, setProsesMassal] = useState<'surat' | 'pengumuman' | null>(null);
+  const [statusMassal, setStatusMassal] = useState<string>('');
+
+  useEffect(() => {
+    supabase.from('kelas_pengajian').select('id, nama').eq('is_active', true).order('nama')
+      .then(({ data }) => setKelasList(data || []));
+  }, []);
+
+  const handleGenerateMassal = async (jenis: 'surat' | 'pengumuman') => {
+    const kelasId = kelasMassal === 'semua' ? null : kelasMassal;
+    const labelKelas = kelasId ? (kelasList.find(k => k.id === kelasId)?.nama || 'Kelas') : 'Semua Kelas';
+    setProsesMassal(jenis);
+    setStatusMassal('Menghitung tunggakan santri...');
+    try {
+      const list = await ambilTunggakanMassal(kelasId);
+      if (list.length === 0) {
+        setStatusMassal(`Alhamdulillah, tidak ada santri yang menunggak (${labelKelas}).`);
+        return;
+      }
+      const total = list.reduce((s, x) => s + x.ringkasan.totalTunggakan, 0);
+      if (jenis === 'surat') {
+        await downloadSuratMassal(list, labelKelas, (a, b) => setStatusMassal(`Membuat surat ${a} dari ${b}...`));
+        setStatusMassal(`${list.length} surat tunggakan dibuat (${labelKelas}) • total Rp ${total.toLocaleString('id-ID')}`);
+      } else {
+        setStatusMassal('Membuat pengumuman...');
+        await downloadPengumuman(list, labelKelas);
+        setStatusMassal(`Pengumuman dibuat: ${list.length} santri menunggak (${labelKelas}) • total Rp ${total.toLocaleString('id-ID')}`);
+      }
+    } catch (err: any) {
+      console.error('Gagal generate massal', err);
+      setStatusMassal('');
+      alert('Gagal membuat dokumen: ' + (err?.message || 'terjadi kesalahan'));
+    } finally {
+      setProsesMassal(null);
+    }
+  };
   const [devWipeDone, setDevWipeDone] = useState(localStorage.getItem('dev_wipe_done_v3') === 'true');
   const [isWiping, setIsWiping] = useState(false);
   const [isProduction, setIsProduction] = useState(localStorage.getItem('productionModeVersion') === APP_VERSION);
@@ -596,6 +637,50 @@ const Dashboard = () => {
           {/* KOLOM KANAN: TUNGGAKAN & RIWAYAT SWEEP */}
           <div className="lg:col-span-1 space-y-6 sm:space-y-8">
             
+            {/* Generate Massal Surat & Pengumuman Tunggakan */}
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+              <div className="p-5 border-b border-gray-100 bg-red-50/50">
+                <h3 className="font-bold text-gray-900 flex items-center">
+                  <FileStack className="h-4 w-4 mr-2 text-red-500" />
+                  Surat & Pengumuman Tunggakan
+                </h3>
+                <p className="text-xs text-gray-500 mt-1">
+                  Tunggakan dihitung sejak Juli 2026 s.d. bulan ini, mengikuti aturan santri kalong & pengecualian tagihan.
+                </p>
+              </div>
+              <div className="p-5 space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Kelas</label>
+                  <select
+                    value={kelasMassal}
+                    onChange={e => { setKelasMassal(e.target.value); setStatusMassal(''); }}
+                    disabled={prosesMassal !== null}
+                    className="w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-khzm-green disabled:opacity-60"
+                  >
+                    <option value="semua">Semua Kelas</option>
+                    {kelasList.map(k => <option key={k.id} value={k.id}>{k.nama}</option>)}
+                  </select>
+                </div>
+                <button
+                  onClick={() => handleGenerateMassal('surat')}
+                  disabled={prosesMassal !== null}
+                  className="w-full flex items-center justify-center px-4 py-2.5 bg-red-600 text-white rounded-lg text-sm font-bold hover:bg-red-700 transition-colors disabled:opacity-60"
+                >
+                  {prosesMassal === 'surat' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <FileStack className="h-4 w-4 mr-2" />}
+                  Generate Surat Tunggakan Massal
+                </button>
+                <button
+                  onClick={() => handleGenerateMassal('pengumuman')}
+                  disabled={prosesMassal !== null}
+                  className="w-full flex items-center justify-center px-4 py-2.5 bg-white border border-red-200 text-red-700 rounded-lg text-sm font-bold hover:bg-red-50 transition-colors disabled:opacity-60"
+                >
+                  {prosesMassal === 'pengumuman' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Megaphone className="h-4 w-4 mr-2" />}
+                  Generate Pengumuman Tunggakan
+                </button>
+                {statusMassal && <p className="text-xs text-gray-600 bg-slate-50 rounded-lg px-3 py-2">{statusMassal}</p>}
+              </div>
+            </div>
+
             {/* Daftar Piutang / Tunggakan */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden flex flex-col h-[400px]">
               <div className="p-5 border-b border-gray-100 bg-red-50/50 flex justify-between items-center shrink-0">
